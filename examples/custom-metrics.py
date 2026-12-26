@@ -10,7 +10,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.26.1"
 app = marimo.App()
 
 
@@ -32,7 +32,6 @@ def _(mo):
 
     First, let's import all the required modules and prepare the data:
     """)
-    return
 
 
 @app.cell
@@ -68,7 +67,6 @@ def _(mo):
 
     The first step is defining a result class. It should be a named tuple or a dictionary.
     """)
-    return
 
 
 @app.cell
@@ -97,7 +95,6 @@ def _(mo):
 
     Let's define the metric and discuss each method in detail:
     """)
-    return
 
 
 @app.cell
@@ -157,7 +154,6 @@ def _(mo):
 
     Now we can analyze the proportion of users who created at least one order during the experiment. For comparison, let's also add a metric that performs a z-test on the same column.
     """)
-    return
 
 
 @app.cell
@@ -167,7 +163,6 @@ def _(Proportion, data, tt):
         mean_users_with_orders=tt.Mean("has_order", use_t=False),
     )
     experiment_prop.analyze(data)
-    return
 
 
 @app.cell(hide_code=True)
@@ -182,7 +177,6 @@ def _(mo):
 
     The result class:
     """)
-    return
 
 
 @app.cell
@@ -205,7 +199,6 @@ def _(mo):
     - Property `cols` returns columns to be fetched for an analysis.
     - Method `analyze_granular` analyzes the metric using granular data.
     """)
-    return
 
 
 @app.cell
@@ -258,7 +251,6 @@ def _(mo):
 
     Now we can perform the Mann-Whitney U test:
     """)
-    return
 
 
 @app.cell
@@ -269,7 +261,6 @@ def _(MannWhitneyU, data, tt):
     )
     result_mwu = experiment_mwu.analyze(data)
     result_mwu.with_keys(("metric", "pvalue", "statistic"))
-    return
 
 
 @app.cell(hide_code=True)
@@ -282,7 +273,6 @@ def _(mo):
 
     It's also possible to analyze both types of metrics in one experiment:
     """)
-    return
 
 
 @app.cell
@@ -294,7 +284,6 @@ def _(MannWhitneyU, Proportion, data, tt):
         mwu_revenue=MannWhitneyU("revenue"),
     )
     experiment.analyze(data)
-    return
 
 
 @app.cell(hide_code=True)
@@ -314,7 +303,6 @@ def _(mo):
     - During initialization, save parameter values in metric attributes using the same names. For example, use `self.correction = correction` instead of `self.use_continuity = correction`.
     - Use global settings as default values for standard parameters, such as `alternative` or `confidence_level`. See the [reference](https://tea-tasting.e10v.me/api/config/#tea_tasting.config.config_context) for the full list of standard parameters. You can also define and use your own global parameters.
     """)
-    return
 
 
 @app.cell(hide_code=True)

@@ -11,7 +11,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.26.1"
 app = marimo.App()
 
 
@@ -46,7 +46,6 @@ def _(mo):
 
     Begin with this simple example to understand the basic functionality:
     """)
-    return
 
 
 @app.cell
@@ -82,13 +81,11 @@ def _(mo):
 
     By default, `make_users_data` returns a PyArrow Table:
     """)
-    return
 
 
 @app.cell
 def _(data):
     data
-    return
 
 
 @app.cell(hide_code=True)
@@ -120,7 +117,6 @@ def _(mo):
 
     Example usage:
     """)
-    return
 
 
 @app.cell
@@ -134,7 +130,6 @@ def _(tt):
         },
         variant="variant",
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -168,7 +163,6 @@ def _(mo):
 
     Example usage:
     """)
-    return
 
 
 @app.cell
@@ -179,7 +173,6 @@ def _(tt):
         orders_per_user=tt.Mean("orders", equal_var=True),
         revenue_per_user=tt.Mean("revenue", use_t=False),
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -195,13 +188,11 @@ def _(mo):
 
     After defining an experiment and metrics, you can analyze the experiment data using the [`analyze`](https://tea-tasting.e10v.me/api/experiment/#tea_tasting.experiment.Experiment.analyze) method of the `Experiment` class. This method takes data as input and returns an `ExperimentResult` object with the analysis result.
     """)
-    return
 
 
 @app.cell
 def _(data, experiment):
     new_result = experiment.analyze(data)
-    return
 
 
 @app.cell(hide_code=True)
@@ -209,13 +200,11 @@ def _(mo):
     mo.md(r"""
     By default, tea-tasting assumes that the variant with the lowest ID is a control. Change default behavior using the `control` parameter:
     """)
-    return
 
 
 @app.cell
 def _(data, experiment):
     result_with_non_default_control = experiment.analyze(data, control=1)
-    return
 
 
 @app.cell(hide_code=True)
@@ -223,7 +212,6 @@ def _(mo):
     mo.md(r"""
     [`ExperimentResult`](https://tea-tasting.e10v.me/api/experiment/#tea_tasting.experiment.ExperimentResult) is a mapping. Get a metric's analysis result using metric name as a key.
     """)
-    return
 
 
 @app.cell
@@ -231,7 +219,6 @@ def _(result):
     import pprint
 
     pprint.pprint(result["orders_per_user"]._asdict())
-    return
 
 
 @app.cell(hide_code=True)
@@ -269,13 +256,11 @@ def _(mo):
     - In IPython and Jupyter, `result` renders as an HTML table.
     - In marimo notebooks, `result` renders as a table widget.
     """)
-    return
 
 
 @app.cell
 def _(result):
     result
-    return
 
 
 @app.cell(hide_code=True)
@@ -283,13 +268,11 @@ def _(mo):
     mo.md(r"""
     `to_markdown` is a convenience wrapper around `to_string(table_format="markdown")`:
     """)
-    return
 
 
 @app.cell
 def _(result):
     print(result.to_markdown())
-    return
 
 
 @app.cell(hide_code=True)
@@ -298,7 +281,6 @@ def _(mo):
     By default, methods `to_pretty_dicts`, `to_string`, `to_markdown`, and `to_html`
     return a predefined list of attributes. This list can be customized:
     """)
-    return
 
 
 @app.cell
@@ -310,7 +292,6 @@ def _(result):
         "effect_size",
         "effect_size_ci",
     ))
-    return
 
 
 @app.cell(hide_code=True)
@@ -318,7 +299,6 @@ def _(mo):
     mo.md(r"""
     Or:
     """)
-    return
 
 
 @app.cell
@@ -330,7 +310,6 @@ def _(result):
         "effect_size",
         "effect_size_ci",
     )))
-    return
 
 
 @app.cell(hide_code=True)
@@ -344,7 +323,6 @@ def _(mo):
 
     Example usage:
     """)
-    return
 
 
 @app.cell
@@ -363,7 +341,6 @@ def _(tt):
     )
     result_cuped = experiment_cuped.analyze(data_cuped)
     result_cuped
-    return
 
 
 @app.cell(hide_code=True)
@@ -386,7 +363,6 @@ def _(mo):
 
     Example usage:
     """)
-    return
 
 
 @app.cell
@@ -398,7 +374,6 @@ def _(data, tt):
     )
     result_sample_ratio = experiment_sample_ratio.analyze(data)
     result_sample_ratio
-    return
 
 
 @app.cell(hide_code=True)
@@ -435,13 +410,11 @@ def _(mo):
 
     Use [`get_config`](https://tea-tasting.e10v.me/api/config/#tea_tasting.config.get_config) with the option name as a parameter to get a global option value:
     """)
-    return
 
 
 @app.cell
 def _(tt):
     tt.get_config("equal_var")
-    return
 
 
 @app.cell(hide_code=True)
@@ -449,13 +422,11 @@ def _(mo):
     mo.md(r"""
     Use [`get_config`](https://tea-tasting.e10v.me/api/config/#tea_tasting.config.get_config) without parameters to get a dictionary of global options:
     """)
-    return
 
 
 @app.cell
 def _(tt):
     global_config = tt.get_config()
-    return
 
 
 @app.cell(hide_code=True)
@@ -463,7 +434,6 @@ def _(mo):
     mo.md(r"""
     Use [`set_config`](https://tea-tasting.e10v.me/api/config/#tea_tasting.config.set_config) to set a global option value:
     """)
-    return
 
 
 @app.cell
@@ -489,7 +459,6 @@ def _(mo):
     mo.md(r"""
     Use [`config_context`](https://tea-tasting.e10v.me/api/config/#tea_tasting.config.config_context) to temporarily set a global option value within a context:
     """)
-    return
 
 
 @app.cell
@@ -509,7 +478,6 @@ def _(experiment_with_config, tt):
         f"orders_per_user_context.equal_var: {orders_per_user_context.equal_var}\n"
         f"orders_per_user_context.use_t: {orders_per_user_context.use_t}"
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -531,7 +499,6 @@ def _(mo):
 
     Example usage:
     """)
-    return
 
 
 @app.cell
@@ -559,14 +526,12 @@ def _(mo):
 
     Example usage without specifying a control variant:
     """)
-    return
 
 
 @app.cell
 def _(data_three_variants, experiment):
     results_all = experiment.analyze(data_three_variants, all_variants=True)
     results_all
-    return
 
 
 @app.cell(hide_code=True)
@@ -574,13 +539,11 @@ def _(mo):
     mo.md(r"""
     The result of the analysis is a mapping of `ExperimentResult` objects with tuples (control, treatment) as keys. You can view the result for a selected pair of variants:
     """)
-    return
 
 
 @app.cell
 def _(results):
     results[0, 1]
-    return
 
 
 @app.cell(hide_code=True)
@@ -588,7 +551,6 @@ def _(mo):
     mo.md(r"""
     By default, tea-tasting does not adjust for multiple hypothesis testing. However, it provides several methods for multiple testing correction. For more details, see the [guide on multiple hypothesis testing](https://tea-tasting.e10v.me/multiple-testing/).
     """)
-    return
 
 
 @app.cell(hide_code=True)

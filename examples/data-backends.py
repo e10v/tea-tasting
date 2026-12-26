@@ -12,7 +12,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.26.1"
 app = marimo.App()
 
 
@@ -50,7 +50,6 @@ def _(mo):
 
     First, let's prepare a demo database:
     """)
-    return
 
 
 @app.cell
@@ -81,7 +80,6 @@ def _(mo):
 
     The `con.create_table` method in the example above returns an Ibis Table that can already be used for experiment analysis. But let's see how to use an SQL query to create an Ibis Table:
     """)
-    return
 
 
 @app.cell
@@ -104,7 +102,6 @@ def _(mo):
 
     Ibis Table is a lazy object. It doesn't fetch the data when created. You can use Ibis DataFrame API to query the table and fetch the result:
     """)
-    return
 
 
 @app.cell
@@ -113,7 +110,6 @@ def _(data, ibis):
     print(data.head(5))
 
     ibis.options.interactive = False
-    return
 
 
 @app.cell(hide_code=True)
@@ -123,7 +119,6 @@ def _(mo):
 
     To better understand what Ibis does, let's consider the example with grouping and aggregation by variants:
     """)
-    return
 
 
 @app.cell
@@ -143,7 +138,6 @@ def _(mo):
     mo.md(r"""
     `aggr_data` is another Ibis Table defined as a query over the previously defined `data`. Let's fetch the result:
     """)
-    return
 
 
 @app.cell
@@ -152,7 +146,6 @@ def _(aggr_data, ibis):
     print(aggr_data)
 
     ibis.options.interactive = False
-    return
 
 
 @app.cell(hide_code=True)
@@ -160,13 +153,11 @@ def _(mo):
     mo.md(r"""
     Internally, Ibis compiles a Table to an SQL query supported by the backend:
     """)
-    return
 
 
 @app.cell
 def _(aggr_data):
     print(aggr_data.compile(pretty=True))
-    return
 
 
 @app.cell(hide_code=True)
@@ -180,7 +171,6 @@ def _(mo):
 
     Querying all the required statistics manually can be a daunting and error-prone task. But don't worry—tea-tasting does this work for you. You just need to specify the metrics:
     """)
-    return
 
 
 @app.cell
@@ -207,7 +197,6 @@ def _(mo):
 
     An example of a slightly more complicated analysis using variance reduction with CUPED:
     """)
-    return
 
 
 @app.cell
@@ -229,7 +218,6 @@ def _(con, tt):
     )
     result_cuped = experiment_cuped.analyze(data_cuped)
     result_cuped
-    return
 
 
 @app.cell(hide_code=True)
@@ -239,14 +227,12 @@ def _(mo):
 
     Here’s an example of how to analyze data using a Polars DataFrame:
     """)
-    return
 
 
 @app.cell
 def _(experiment, pl, users_data):
     data_polars = pl.from_arrow(users_data)
     experiment.analyze(data_polars)
-    return
 
 
 @app.cell(hide_code=True)
@@ -256,14 +242,12 @@ def _(mo):
 
     Here’s an example of how to analyze data using a DuckDB relation directly:
     """)
-    return
 
 
 @app.cell
 def _(duckdb, experiment, users_data):
     data_duckdb = duckdb.from_arrow(users_data)
     experiment.analyze(data_duckdb)
-    return
 
 
 @app.cell(hide_code=True)
@@ -271,7 +255,6 @@ def _(mo):
     mo.md(r"""
  
     """)
-    return
 
 
 @app.cell(hide_code=True)

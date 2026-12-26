@@ -11,7 +11,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.26.1"
 app = marimo.App()
 
 
@@ -45,7 +45,6 @@ def _(mo):
 
     As an example, consider an experiment with three variants, a control and two treatments:
     """)
-    return
 
 
 @app.cell
@@ -78,7 +77,6 @@ def _(mo):
     mo.md(r"""
     Let's calculate the experiment results:
     """)
-    return
 
 
 @app.cell
@@ -99,7 +97,6 @@ def _(mo):
     mo.md(r"""
     Suppose only the two metrics `orders_per_user` and `revenue_per_user` are considered as success metrics, while the other two metrics `sessions_per_user` and `orders_per_session` are second-order diagnostic metrics.
     """)
-    return
 
 
 @app.cell
@@ -117,7 +114,6 @@ def _(mo):
 
     False discovery rate (FDR) is the expected value of the proportion of false discoveries among the discoveries (rejections of the null hypothesis). To control for FDR, use the [`adjust_fdr`](https://tea-tasting.e10v.me/api/multiplicity/#tea_tasting.multiplicity.adjust_fdr) method:
     """)
-    return
 
 
 @app.cell
@@ -134,7 +130,6 @@ def _(mo):
 
     The method also adjusts the significance level alpha and saves it as `alpha_adj`. Compare non-adjusted p-values (`pvalue`) to the `alpha_adj` to determine if the null hypotheses can be rejected:
     """)
-    return
 
 
 @app.cell
@@ -148,7 +143,6 @@ def _(adjusted_results_fdr):
         "pvalue",
         "alpha_adj",
     ))
-    return
 
 
 @app.cell(hide_code=True)
@@ -156,13 +150,11 @@ def _(mo):
     mo.md(r"""
     By default, tea-tasting assumes non-negative correlation between hypotheses and performs the Benjamini-Hochberg procedure. To perform the Benjamini-Yekutieli procedure, assuming arbitrary dependence between hypotheses, set the `arbitrary_dependence` parameter to `True`:
     """)
-    return
 
 
 @app.cell
 def _(metrics, results, tt):
     tt.adjust_fdr(results, metrics, arbitrary_dependence=True)
-    return
 
 
 @app.cell(hide_code=True)
@@ -172,13 +164,11 @@ def _(mo):
 
     Family-wise error rate (FWER) is the probability of making at least one type I error. To control for FWER, use the [`adjust_fwer`](https://tea-tasting.e10v.me/api/multiplicity/#tea_tasting.multiplicity.adjust_fwer) method:
     """)
-    return
 
 
 @app.cell
 def _(metrics, results, tt):
     tt.adjust_fwer(results, metrics)
-    return
 
 
 @app.cell(hide_code=True)
@@ -188,7 +178,6 @@ def _(mo):
 
     To perform Holm's step-down procedure, assuming arbitrary dependence between hypotheses, set the `arbitrary_dependence` parameter to `True`. In this case, it is recommended to use the Bonferroni correction, since the Šidák correction assumes non-negative correlation between hypotheses:
     """)
-    return
 
 
 @app.cell
@@ -199,7 +188,6 @@ def _(metrics, results, tt):
         arbitrary_dependence=True,
         method="bonferroni",
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -209,7 +197,6 @@ def _(mo):
 
     In the examples above, the methods `adjust_fdr` and `adjust_fwer` received results from a *single experiment* with *more than two variants*. They can also accept the results from *multiple experiments* with *two variants* in each:
     """)
-    return
 
 
 @app.cell
@@ -230,13 +217,11 @@ def _(mo):
     mo.md(r"""
     The methods `adjust_fdr` and `adjust_fwer` can also accept the result of *a single experiment with two variants*:
     """)
-    return
 
 
 @app.cell
 def _(metrics, result2, tt):
     tt.adjust_fwer(result2, metrics)
-    return
 
 
 @app.cell(hide_code=True)
@@ -244,7 +229,6 @@ def _(mo):
     mo.md(r"""
  
     """)
-    return
 
 
 @app.cell(hide_code=True)
