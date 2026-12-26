@@ -19,16 +19,19 @@ if TYPE_CHECKING:
     from collections.abc import Hashable
 
 
+pytest_plugins = ("tests.fixtures",)
+
+
 @pytest.fixture
-def data_arrow() -> pa.Table:
-    return append_has_order(tea_tasting.datasets.make_users_data(n_users=100, rng=42))
+def data_with_order(data_arrow: pa.Table) -> pa.Table:
+    return append_has_order(data_arrow)
 
 @pytest.fixture
 def aggrs_by_variant(
-    data_arrow: pa.Table,
+    data_with_order: pa.Table,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     return tea_tasting.data.read_aggregates(
-        data_arrow,
+        data_with_order,
         aggr_specs=tea_tasting.aggr.AggrSpecs(
             tea_tasting.aggr.AggrSpec(mean_cols=("has_order",)),
             tea_tasting.aggr.AggrSpec(all_cols=()),
@@ -95,10 +98,11 @@ def test_proportion_aggr_spec() -> None:
     assert aggr_spec.cov_cols == ()
 
 
-def test_proportion_analyze_frame(data_arrow: pa.Table) -> None:
+def test_proportion_analyze_frame(data_with_order: pa.Table) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order")
-    result = metric.analyze(data_arrow, 0, 1, variant="variant")
+    result = metric.analyze(data_with_order, 0, 1, variant="variant")
     assert isinstance(result, tea_tasting.metrics.proportion.ProportionResult)
+
 
 def test_proportion_analyze_auto() -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order")
@@ -122,6 +126,7 @@ def test_proportion_analyze_auto() -> None:
         assert not math.isnan(result.effect_size_ci_upper)
         assert not math.isnan(result.rel_effect_size_ci_lower)
         assert not math.isnan(result.rel_effect_size_ci_upper)
+
 
 def test_proportion_analyze_barnard(
     aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],

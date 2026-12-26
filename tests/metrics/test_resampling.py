@@ -7,8 +7,6 @@ import pyarrow as pa
 import pytest
 
 import tea_tasting.config
-import tea_tasting.data
-import tea_tasting.datasets
 import tea_tasting.metrics.resampling
 
 
@@ -18,17 +16,7 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
 
-@pytest.fixture
-def data_arrow() -> pa.Table:
-    return tea_tasting.datasets.make_users_data(n_users=100, rng=42)
-
-@pytest.fixture
-def data_gran(data_arrow: pa.Table) -> dict[Hashable, pa.Table]:
-    return tea_tasting.data.read_granular(
-        data_arrow,
-        ("sessions", "orders", "revenue"),
-        variant="variant",
-    )
+pytest_plugins = ("tests.fixtures",)
 
 
 def test_bootstrap_init_default() -> None:
@@ -65,29 +53,25 @@ def test_bootstrap_init_custom() -> None:
     assert metric.nan_policy == "omit"
     assert metric.rng == 42
 
-
 def test_bootstrap_cols() -> None:
     metric = tea_tasting.metrics.resampling.Bootstrap("a", np.mean)
     assert metric.cols == ("a",)
-
     metric = tea_tasting.metrics.resampling.Bootstrap(("a", "b"), np.mean)
     assert metric.cols == ("a", "b")
-
 
 def test_bootstrap_analyze_frame(data_arrow: pa.Table) -> None:
     metric = tea_tasting.metrics.resampling.Bootstrap("sessions", np.mean)
     result = metric.analyze(data_arrow, 0, 1, variant="variant")
     assert isinstance(result, tea_tasting.metrics.resampling.BootstrapResult)
 
-
-def test_bootstrap_analyze_default(data_gran: dict[Hashable, pa.Table]) -> None:
+def test_bootstrap_analyze_default(correct_gran: dict[Hashable, pa.Table]) -> None:
     metric = tea_tasting.metrics.resampling.Bootstrap(
         "revenue",
         np.mean,
         n_resamples=100,
         rng=42,
     )
-    result = metric.analyze(data_gran, 0, 1)
+    result = metric.analyze(correct_gran, 0, 1)
     assert isinstance(result, tea_tasting.metrics.resampling.BootstrapResult)
     assert result.control == pytest.approx(5.029811320754717)
     assert result.treatment == pytest.approx(5.43)
@@ -99,22 +83,15 @@ def test_bootstrap_analyze_default(data_gran: dict[Hashable, pa.Table]) -> None:
     assert result.rel_effect_size_ci_upper == pytest.approx(1.7431421649724208)
 
 def test_bootstrap_analyze_multiple_columns(
-    data_gran: dict[Hashable, pa.Table],
+    correct_gran: dict[Hashable, pa.Table],
 ) -> None:
-    def ratio_of_means(
-        sample: npt.NDArray[np.number],
-        axis: int,
-    ) -> npt.NDArray[np.number]:
-        stat = np.mean(sample, axis=axis)
-        return stat[0] / stat[1]
-
     metric = tea_tasting.metrics.resampling.Bootstrap(
         ("orders", "sessions"),
-        ratio_of_means,
+        _ratio_of_means,
         n_resamples=100,
         rng=42,
     )
-    result = metric.analyze(data_gran, 0, 1)
+    result = metric.analyze(correct_gran, 0, 1)
     assert isinstance(result, tea_tasting.metrics.resampling.BootstrapResult)
     assert result.control == pytest.approx(0.2857142857142857)
     assert result.treatment == pytest.approx(0.20224719101123595)
@@ -126,7 +103,7 @@ def test_bootstrap_analyze_multiple_columns(
     assert result.rel_effect_size_ci_upper == pytest.approx(0.3635392812388218)
 
 def test_bootstrap_analyze_division_by_zero(
-    data_gran: dict[Hashable, pa.Table],
+    correct_gran: dict[Hashable, pa.Table],
 ) -> None:
     metric = tea_tasting.metrics.resampling.Bootstrap(
         "orders",
@@ -135,7 +112,7 @@ def test_bootstrap_analyze_division_by_zero(
         rng=42,
         method="basic",
     )
-    result = metric.analyze(data_gran, 0, 1)
+    result = metric.analyze(correct_gran, 0, 1)
     assert isinstance(result, tea_tasting.metrics.resampling.BootstrapResult)
     assert result.control == 0
     assert result.treatment == 0
@@ -178,18 +155,10 @@ def test_bootstrap_analyze_nan_policy_omit() -> None:
     assert result.effect_size == 1
     assert result.rel_effect_size == 0.5
 
-
 def test_bootstrap_analyze_nan_policy_omit_multiple_columns() -> None:
-    def ratio_of_means(
-        sample: npt.NDArray[np.number],
-        axis: int,
-    ) -> npt.NDArray[np.number]:
-        stat = np.mean(sample, axis=axis)
-        return stat[0] / stat[1]
-
     metric = tea_tasting.metrics.resampling.Bootstrap(
         ("a", "b"),
-        ratio_of_means,
+        _ratio_of_means,
         n_resamples=10,
         method="basic",
         nan_policy="omit",
@@ -210,7 +179,6 @@ def test_bootstrap_analyze_nan_policy_omit_multiple_columns() -> None:
     assert result.treatment == 3
     assert result.effect_size == 1
     assert result.rel_effect_size == 0.5
-
 
 def test_bootstrap_analyze_nan_policy_omit_empty() -> None:
     metric = tea_tasting.metrics.resampling.Bootstrap(
@@ -233,7 +201,7 @@ def test_bootstrap_analyze_nan_policy_omit_empty() -> None:
     assert np.isnan(result.rel_effect_size_ci_upper)
 
 
-def test_quantile(data_gran: dict[Hashable, pa.Table]) -> None:
+def test_quantile(correct_gran: dict[Hashable, pa.Table]) -> None:
     metric = tea_tasting.metrics.resampling.Quantile(
         "revenue",
         q=0.8,
@@ -245,7 +213,7 @@ def test_quantile(data_gran: dict[Hashable, pa.Table]) -> None:
     assert metric.column == "revenue"
     assert metric.q == 0.8
     assert metric.nan_policy == tea_tasting.config.get_config("nan_policy")
-    result = metric.analyze(data_gran, 0, 1)
+    result = metric.analyze(correct_gran, 0, 1)
     assert isinstance(result, tea_tasting.metrics.resampling.BootstrapResult)
     assert result.control == pytest.approx(11.972000000000001)
     assert result.treatment == pytest.approx(6.2820000000000045)
@@ -255,7 +223,6 @@ def test_quantile(data_gran: dict[Hashable, pa.Table]) -> None:
     assert result.rel_effect_size == pytest.approx(-0.47527564316739024)
     assert result.rel_effect_size_ci_lower == pytest.approx(-0.9643443256453782)
     assert result.rel_effect_size_ci_upper == float("inf")
-
 
 def test_quantile_analyze_nan_policy_propagate() -> None:
     metric = tea_tasting.metrics.resampling.Quantile(
@@ -276,7 +243,6 @@ def test_quantile_analyze_nan_policy_propagate() -> None:
     assert np.isnan(result.effect_size)
     assert np.isnan(result.rel_effect_size)
 
-
 def test_quantile_analyze_nan_policy_omit() -> None:
     metric = tea_tasting.metrics.resampling.Quantile(
         "value",
@@ -295,3 +261,11 @@ def test_quantile_analyze_nan_policy_omit() -> None:
     assert result.treatment == 3
     assert result.effect_size == 1
     assert result.rel_effect_size == 0.5
+
+
+def _ratio_of_means(
+    sample: npt.NDArray[np.number],
+    axis: int,
+) -> npt.NDArray[np.number]:
+    stat = np.mean(sample, axis=axis)
+    return stat[0] / stat[1]

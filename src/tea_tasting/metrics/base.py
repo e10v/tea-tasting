@@ -151,6 +151,7 @@ class MetricBaseAggregated(MetricBase[MetricResultT], _HasAggrSpec):
             Analysis result.
         """
         tea_tasting.utils.check_scalar(variant, "variant", typ=str | None)
+        aggr_spec = self.aggr_spec
         aggrs_by_variant: tea_tasting.data.AggregatesByVariant
         if tea_tasting.data._is_aggregates_mapping(data):
             aggrs_by_variant = data
@@ -159,10 +160,10 @@ class MetricBaseAggregated(MetricBase[MetricResultT], _HasAggrSpec):
         else:
             aggrs_by_variant = tea_tasting.data.read_aggregates(
                 data,
-                aggr_specs=tea_tasting.aggr.AggrSpecs(self.aggr_spec),
+                aggr_specs=tea_tasting.aggr.AggrSpecs(aggr_spec),
                 variant=variant,
             )
-        key = self.aggr_spec.all_cols
+        key = aggr_spec.all_cols
         return self.analyze_aggregates(
             control=aggrs_by_variant[control][key],
             treatment=aggrs_by_variant[treatment][key],
@@ -207,13 +208,14 @@ class PowerBaseAggregated(PowerBase[MetricPowerResultsT], _HasAggrSpec):
             "parameter",
             in_={"power", "effect_size", "rel_effect_size", "n_obs"},
         )
+        aggr_spec = self.aggr_spec
         if not isinstance(data, tea_tasting.aggr.Aggregates):
             data = tea_tasting.data.read_aggregates(
                 data,
-                aggr_specs=tea_tasting.aggr.AggrSpecs(self.aggr_spec),
+                aggr_specs=tea_tasting.aggr.AggrSpecs(aggr_spec),
             )
         return self.solve_power_from_aggregates(
-            data=data[self.aggr_spec.all_cols],
+            data=data[aggr_spec.all_cols],
             parameter=parameter,
         )
 
@@ -233,6 +235,7 @@ class PowerBaseAggregated(PowerBase[MetricPowerResultsT], _HasAggrSpec):
         Returns:
             Power analysis result.
         """
+
 
 class _HasCols(abc.ABC):
     @property
@@ -282,21 +285,20 @@ class MetricBaseGranular(MetricBase[MetricResultT], _HasCols):
             Analysis result.
         """
         tea_tasting.utils.check_scalar(variant, "variant", typ=str | None)
+        tables_by_variant: tea_tasting.data.TablesByVariant
         if tea_tasting.data._is_tables_mapping(data):
-            dfs = tea_tasting.data.read_granular(data, cols=self.cols)
+            tables_by_variant = data
+        elif variant is None:
+            raise ValueError("The variant parameter is required but was not provided.")
         else:
-            if variant is None:
-                raise ValueError(
-                    "The variant parameter is required but was not provided.",
-                )
-            dfs = tea_tasting.data.read_granular(
+            tables_by_variant = tea_tasting.data.read_granular(
                 data,
                 cols=self.cols,
                 variant=variant,
             )
         return self.analyze_granular(
-            control=dfs[control],
-            treatment=dfs[treatment],
+            control=tables_by_variant[control],
+            treatment=tables_by_variant[treatment],
         )
 
     @abc.abstractmethod

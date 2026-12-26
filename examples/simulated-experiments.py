@@ -22,7 +22,7 @@ def _(mo):
 
     ## Intro
 
-    In tea-tasting, you can run multiple simulated A/A or A/B tests. In each simulation, tea-tasting splits the data into control and treatment groups and can optionally modify the treatment data. A simulation without changing the treatment data is called an A/A test.
+    In tea-tasting, you can run multiple simulated A/A or A/B tests. You can let tea-tasting split the data into control and treatment groups or supply a function that generates the groups for each simulation. In an A/A test, both groups receive the same treatment.
 
     A/A tests are useful for identifying potential issues before conducting the actual A/B test. Treatment simulations are great for power analysis—especially when you need a specific uplift distribution or when an analytical formula doesn’t exist.
 
@@ -88,7 +88,7 @@ def _(data, tt):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    The `simulate` method accepts data in the same formats as the `analyze` method. Internally, however, it converts the data to a PyArrow Table before running the simulations.
+    When you pass a table from a [supported data backend](https://tea-tasting.e10v.me/data-backends/) to `simulate`, tea-tasting converts it to a PyArrow Table and randomly assigns rows to variants for each simulation. It ignores any existing variant column. You can't pass precomputed aggregates directly because they don't contain the individual rows needed for a new split.
 
     The method returns an instance of the [`SimulationResults`](https://tea-tasting.e10v.me/api/experiment/#tea_tasting.experiment.SimulationResults) class, which contains the results of all simulations for all metrics. The resulting object provides serialization methods similar to those of experiment results, including `to_dicts`, `to_arrow`, `to_pandas`, `to_polars`, `to_pretty_dicts`, `to_string`, `to_markdown`, `to_html`.
 
@@ -146,7 +146,9 @@ def _(mo):
 
     ## Using a function instead of static data
 
-    You can use a function instead of static data to generate input dynamically. The function should take an instance of `numpy.random.Generator` as a parameter named `rng` and return experimental data in any format supported by tea-tasting.
+    To generate data for each simulation, pass a function that accepts a `numpy.random.Generator` as a keyword argument named `rng`. If the function returns a table with a variant column, tea-tasting uses that split. If the table has no variant column, tea-tasting randomly assigns rows to variants using `ratio`.
+
+    If all metrics use aggregated statistics, the function can also return a mapping from variant IDs to [`Aggregates`](https://tea-tasting.e10v.me/api/aggr/#tea_tasting.aggr.Aggregates). In this case, keep the defaults `ratio=1` and `treat=None`. The function supplies the split and any treatment effect.
 
     As an example, let's use the `make_users_data` function.
     """)

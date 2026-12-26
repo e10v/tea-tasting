@@ -32,6 +32,7 @@ nav:
       - Backends: api/backends/index.md
       - Narwhals: api/backends/narwhals.md
       - Ibis: api/backends/ibis.md
+      - SQL: api/backends/sql.md
       - Base: api/backends/base.md
     - Aggregates: api/aggr.md
     - Utilities:

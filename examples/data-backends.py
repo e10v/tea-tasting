@@ -60,7 +60,7 @@ def _():
     import tea_tasting as tt
 
     users_data = tt.make_users_data(rng=42)
-    con = ibis.connect("duckdb://")
+    con = ibis.duckdb.connect()
     con.create_table("users_data", users_data)
     return con, duckdb, ibis, pl, tt, users_data
 
@@ -71,7 +71,7 @@ def _(mo):
     In the example above:
 
     - Function `tt.make_users_data` returns a PyArrow Table with example experimental data.
-    - Function `ibis.duckdb.connect` creates a DuckDB in-process database using Ibis API.
+    - Function `ibis.duckdb.connect` creates an in-process DuckDB database.
     - Method `con.create_table` creates and populates a table in the database based on the PyArrow Table.
 
     See the [Ibis documentation on how to create connections](https://ibis-project.org/reference/connection) to other data backends.
@@ -231,7 +231,7 @@ def _(mo):
 
 @app.cell
 def _(experiment, pl, users_data):
-    data_polars = pl.from_arrow(users_data)
+    data_polars = pl.DataFrame(users_data)
     experiment.analyze(data_polars)
 
 

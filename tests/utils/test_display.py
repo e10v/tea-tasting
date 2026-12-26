@@ -210,7 +210,6 @@ def test_dicts_repr_mixin_to_string_markdown_escape() -> None:
         default_text_keys = ("na|me",)
         def to_dicts(self) -> tuple[dict[str, object], ...]:
             return ({"na|me": "a|b\\c\nd", "val": "x|y"},)
-
     assert DictsRepr().to_string(table_format="markdown") == textwrap.dedent("""\
         | na\\|me       |  val |
         | :----------- | ---: |
@@ -358,10 +357,8 @@ def test_dicts_repr_mixin_mime_marimo_text_justify_columns(
     class MockTable:
         def _mime_(self) -> tuple[str, str]:
             return "text/html", "<marimo-ui-element></marimo-ui-element>"
-
     with unittest.mock.patch("marimo.ui.table", return_value=MockTable()) as table:
         dicts_repr.with_defaults(align=align)._mime_()
-
     assert table.call_count == 1
     assert table.call_args.kwargs["text_justify_columns"] == expected
 

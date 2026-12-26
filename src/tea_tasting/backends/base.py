@@ -126,12 +126,10 @@ def _get_aggregates(
 ) -> tea_tasting.aggr.Aggregates | dict[Hashable, tea_tasting.aggr.Aggregates]:
     if group_col is None:
         return _get_row_aggregates(_ResultRow(data[0]), aggr_specs)
-
     return {
         row[group_col]: _get_row_aggregates(row, aggr_specs)
         for row in (_ResultRow(row_data) for row_data in data)
     }
-
 
 def _get_row_aggregates(
     data: _ResultRow,
@@ -165,7 +163,6 @@ class _ResultRow:
     def __getitem__(self, key: str) -> object:
         if key in self.data:
             return self.data[key]
-
         result_key = self.casefold_keys[key.casefold()]
         if result_key is None:
             raise KeyError(f"Ambiguous result column name: {key!r}")

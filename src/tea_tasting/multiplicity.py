@@ -78,7 +78,9 @@ def adjust_fdr(
         the null hypothesis is rejected.
 
     Args:
-        experiment_results: Experiment results.
+        experiment_results: A single experiment result or a mapping from comparison
+            keys to experiment results, such as the output of
+            `Experiment.analyze(..., all_variants=True)`.
         metrics: Metrics included in the comparison.
             If `None`, all metrics are included.
         alpha: Significance level. If `None`, the value from global settings is used.
@@ -247,14 +249,16 @@ def adjust_fwer(
     The function adds the following attributes to the results:
 
     - `pvalue_adj`: The adjusted p-value, which should be compared with
-        the unadjusted FDR (`alpha`).
+        the unadjusted FWER (`alpha`).
     - `alpha_adj`: The adjusted FWER, which should be compared with the unadjusted
         p-value (`pvalue`).
     - `null_rejected`: A binary indicator (`0` or `1`) that shows whether
         the null hypothesis is rejected.
 
     Args:
-        experiment_results: Experiment results.
+        experiment_results: A single experiment result or a mapping from comparison
+            keys to experiment results, such as the output of
+            `Experiment.analyze(..., all_variants=True)`.
         metrics: Metrics included in the comparison.
             If `None`, all metrics are included.
         alpha: Significance level. If `None`, the value from global settings is used.
@@ -413,8 +417,11 @@ def _copy_results(
     dict[Hashable, tea_tasting.experiment.ExperimentResult],
     list[dict[str, object]],
 ]:
-    if isinstance(experiment_results, tea_tasting.experiment.ExperimentResult):
-        experiment_results = {NO_NAME_COMPARISON: experiment_results}
+    comparisons = (
+        ((NO_NAME_COMPARISON, experiment_results),)
+        if isinstance(experiment_results, tea_tasting.experiment.ExperimentResult)
+        else experiment_results.items()
+    )
 
     if metrics is not None:
         if isinstance(metrics, str):
@@ -424,7 +431,7 @@ def _copy_results(
 
     copy_of_experiment_results = {}
     copy_of_metric_results = []
-    for comparison, experiment_result in experiment_results.items():
+    for comparison, experiment_result in comparisons:
         result = {}
         for metric, metric_result in experiment_result.items():
             if metrics is None or metric in metrics:

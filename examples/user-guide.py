@@ -451,7 +451,6 @@ def _(tt):
         f"orders_per_user.equal_var: {orders_per_user.equal_var}\n"
         f"orders_per_user.use_t: {orders_per_user.use_t}"
     )
-    return (experiment_with_config,)
 
 
 @app.cell(hide_code=True)
@@ -462,7 +461,7 @@ def _(mo):
 
 
 @app.cell
-def _(experiment_with_config, tt):
+def _(tt):
     with tt.config_context(equal_var=True, use_t=False):
         experiment_within_context = tt.Experiment(
             sessions_per_user=tt.Mean("sessions"),
@@ -471,7 +470,7 @@ def _(experiment_with_config, tt):
             revenue_per_user=tt.Mean("revenue"),
         )
 
-    orders_per_user_context = experiment_with_config.metrics["orders_per_user"]
+    orders_per_user_context = experiment_within_context.metrics["orders_per_user"]
     print(
         f"global_config.equal_var: {tt.get_config('equal_var')}\n"
         f"global_config.use_t: {tt.get_config('use_t')}\n\n"

@@ -95,13 +95,11 @@ extend-select = [
     "N", "NPY", "PERF", "PGH", "PIE", "PL", "PT", "Q", "RET", "RSE", "RUF", "S",
     "SIM", "SLF", "SLOT", "T10", "T20", "TC", "TD", "TID", "TRY", "UP", "W",
 ]
-ignore = ["ANN401", "PGH003", "SLF001", "TRY003"]
+ignore = ["ANN401", "SLF001", "TRY003"]
 
 [tool.ruff.lint.per-file-ignores]
 "*/__init__.py" = ["F401"]
-"tests/*" = [
-    "D", "FBT003", "PLR2004", "PT001", "S101",
-]
+"tests/*" = ["D", "FBT003", "PLR2004", "PT001", "S101"]
 
 [tool.ruff.lint.isort]
 force-sort-within-sections = true
@@ -116,6 +114,14 @@ max-args = 8
 
 [tool.ty.src]
 include = ["src", "tests"]
+
+[tool.ty.analysis]
+respect-type-ignore-comments = false
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+dynamic-function-decorator-return = "error"
 
 [[tool.ty.overrides]]
 include = ["tests"]
