@@ -4,24 +4,23 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 import unittest.mock
 
-import pyarrow as pa
-import pyarrow.compute as pc
 import pytest
 
 import tea_tasting.aggr
 import tea_tasting.data
-import tea_tasting.datasets
 import tea_tasting.metrics.base
+from tests._helpers import _compare_aggrs
 
 
 if TYPE_CHECKING:
     from collections.abc import Hashable
     from typing import Any, Literal
 
+    import pyarrow as pa
 
-@pytest.fixture
-def data_arrow() -> pa.Table:
-    return tea_tasting.datasets.make_users_data(n_users=100, rng=42)
+
+pytest_plugins = ("tests.fixtures",)
+
 
 @pytest.fixture
 def aggr_spec() -> tea_tasting.aggr.AggrSpec:
@@ -30,10 +29,6 @@ def aggr_spec() -> tea_tasting.aggr.AggrSpec:
         var_cols=("orders", "revenue"),
         cov_cols=(("sessions", "revenue"),),
     )
-
-@pytest.fixture
-def cols() -> tuple[str, ...]:
-    return ("sessions", "orders", "revenue")
 
 @pytest.fixture
 def correct_aggrs_by_variant(
@@ -47,16 +42,6 @@ def correct_aggrs_by_variant(
     )
 
 @pytest.fixture
-def correct_aggr_by_variant(
-    correct_aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
-    aggr_spec: tea_tasting.aggr.AggrSpec,
-) -> dict[Hashable, tea_tasting.aggr.Aggregate]:
-    return {
-        variant: aggrs[aggr_spec.all_cols]
-        for variant, aggrs in correct_aggrs_by_variant.items()
-    }
-
-@pytest.fixture
 def correct_aggrs(
     data_arrow: pa.Table,
     aggr_spec: tea_tasting.aggr.AggrSpec,
@@ -66,24 +51,6 @@ def correct_aggrs(
         aggr_specs=tea_tasting.aggr.AggrSpecs(aggr_spec),
     )
 
-@pytest.fixture
-def correct_aggr(
-    correct_aggrs: tea_tasting.aggr.Aggregates,
-    aggr_spec: tea_tasting.aggr.AggrSpec,
-) -> tea_tasting.aggr.Aggregate:
-    return correct_aggrs[aggr_spec.all_cols]
-
-@pytest.fixture
-def correct_gran(
-    data_arrow: pa.Table,
-    cols: tuple[str, ...],
-) -> dict[Hashable, pa.Table]:
-    variant_col = data_arrow["variant"]
-    table = data_arrow.select(cols)
-    return {
-        var: table.filter(pc.equal(variant_col, pa.scalar(var)))
-        for var in variant_col.unique().to_pylist()
-    }
 
 @pytest.fixture
 def aggr_metric(
@@ -102,6 +69,7 @@ def aggr_metric(
             return {}
 
     return AggrMetric()
+
 
 @pytest.fixture
 def aggr_power(
@@ -130,6 +98,7 @@ def aggr_power(
         ) -> tea_tasting.metrics.base.MetricPowerResults[dict[str, object]]:
             return tea_tasting.metrics.base.MetricPowerResults()
     return AggrPower()
+
 
 @pytest.fixture
 def gran_metric(
@@ -207,23 +176,11 @@ def test_metric_base_aggregated_analyze_aggr_mapping(
     _compare_aggrs(kwargs["treatment"], correct_aggr_by_variant[1])
 
 def test_metric_base_aggregated_requires_variant(
+    aggr_metric: tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]],
     data_arrow: pa.Table,
-    aggr_spec: tea_tasting.aggr.AggrSpec,
 ) -> None:
-    class AggrMetric(tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]]):
-        @property
-        def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
-            return aggr_spec
-
-        def analyze_aggregates(
-            self,
-            control: tea_tasting.aggr.Aggregate,  # noqa: ARG002
-            treatment: tea_tasting.aggr.Aggregate,  # noqa: ARG002
-        ) -> dict[str, object]:
-            return {}
-
     with pytest.raises(ValueError, match="variant"):
-        AggrMetric().analyze(data_arrow, control=0, treatment=1)
+        aggr_metric.analyze(data_arrow, control=0, treatment=1)
 
 
 def test_power_base_aggregated_analyze_frame(
@@ -280,13 +237,3 @@ def test_metric_base_granular_requires_variant(
 ) -> None:
     with pytest.raises(ValueError, match="variant"):
         gran_metric.analyze(data_arrow, control=0, treatment=1)
-
-
-def _compare_aggrs(
-    left: tea_tasting.aggr.Aggregate,
-    right: tea_tasting.aggr.Aggregate,
-) -> None:
-    assert left.count == right.count
-    assert left.means == pytest.approx(right.means)
-    assert left.vars == pytest.approx(right.vars)
-    assert left.covs == pytest.approx(right.covs)

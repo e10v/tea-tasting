@@ -296,7 +296,6 @@ def _table(data: Table) -> tea_tasting.backends.BaseTable:
         return tea_tasting.backends.IbisTable(data)
     return tea_tasting.backends.NarwhalsFrame(data)
 
-
 def _is_aggregates_mapping(data: object) -> TypeGuard[AggregatesByVariant]:
     return (
         isinstance(data, Mapping)
@@ -306,13 +305,11 @@ def _is_aggregates_mapping(data: object) -> TypeGuard[AggregatesByVariant]:
         )
     )
 
-
 def _is_tables_mapping(data: object) -> TypeGuard[TablesByVariant]:
     return (
         isinstance(data, Mapping)
         and all(isinstance(value, pa.Table) for value in data.values())
     )
-
 
 def _is_ibis_table(data: object) -> TypeGuard[ibis.expr.types.Table]:
     try:
@@ -321,5 +318,4 @@ def _is_ibis_table(data: object) -> TypeGuard[ibis.expr.types.Table]:
         if exc.name == "ibis":
             return False
         raise
-
     return isinstance(data, ibis.expr.types.Table)

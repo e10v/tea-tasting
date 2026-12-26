@@ -18,14 +18,13 @@ pytest_plugins = ("tests.fixtures",)
 
 
 @pytest.fixture
-def adapter(data_ibis: ibis.Frame) -> tea_tasting.backends.ibis.IbisTable:
+def adapter(data_ibis: ibis.Table) -> tea_tasting.backends.ibis.IbisTable:
     return tea_tasting.backends.ibis.IbisTable(data_ibis)
 
 
-def test_ibis_table_init(data_ibis: ibis.Frame) -> None:
+def test_ibis_table_init(data_ibis: ibis.Table) -> None:
     import ibis  # noqa: PLC0415
     import ibis.expr.operations  # noqa: PLC0415
-
     adapter = tea_tasting.backends.ibis.IbisTable(data_ibis)
     assert adapter.data is data_ibis
     backend = ibis.get_backend(data_ibis)
@@ -33,8 +32,7 @@ def test_ibis_table_init(data_ibis: ibis.Frame) -> None:
     assert adapter.has_cov is backend.has_operation(ibis.expr.operations.Covariance)
     assert adapter.chunk_size == 100_000
 
-
-def test_ibis_table_init_overrides(data_ibis: ibis.Frame) -> None:
+def test_ibis_table_init_overrides(data_ibis: ibis.Table) -> None:
     adapter = tea_tasting.backends.ibis.IbisTable(
         data_ibis,
         has_var=False,
@@ -45,8 +43,7 @@ def test_ibis_table_init_overrides(data_ibis: ibis.Frame) -> None:
     assert adapter.has_cov is True
     assert adapter.chunk_size is None
 
-
-def test_ibis_table_drop_nulls_preserves_options(data_ibis: ibis.Frame) -> None:
+def test_ibis_table_drop_nulls_preserves_options(data_ibis: ibis.Table) -> None:
     adapter = tea_tasting.backends.ibis.IbisTable(
         data_ibis, has_var=False, has_cov=True, chunk_size=None,
     )
@@ -57,14 +54,12 @@ def test_ibis_table_drop_nulls_preserves_options(data_ibis: ibis.Frame) -> None:
     assert filtered.chunk_size is None
     assert adapter.data is data_ibis
 
-
 def test_ibis_table_select_all_without_chunks(
-    data_ibis: ibis.Frame,
+    data_ibis: ibis.Table,
     data_arrow: pa.Table,
 ) -> None:
     adapter = tea_tasting.backends.ibis.IbisTable(data_ibis, chunk_size=None)
     assert adapter.select().equals(data_arrow)
-
 
 def test_ibis_table_group_by(adapter: tea_tasting.backends.ibis.IbisTable) -> None:
     grouped = adapter.group_by("variant")
@@ -114,7 +109,7 @@ def test_ibis_table_aggregate_fallback_is_numerically_stable() -> None:
     ],
 )
 def test_ibis_table_aggregate_mixed_fallback_with_overlapping_cols(
-    data_ibis_duckdb: ibis.Frame,
+    data_ibis_duckdb: ibis.Table,
     data_arrow: pa.Table,
     has_var: bool,  # noqa: FBT001
     has_cov: bool,  # noqa: FBT001

@@ -426,7 +426,7 @@ Use [`config_context`](api/config.md#tea_tasting.config.config_context) to tempo
 ...         revenue_per_user=tt.Mean("revenue"),
 ...     )
 ... 
->>> orders_per_user_context = experiment_with_config.metrics["orders_per_user"]
+>>> orders_per_user_context = experiment_within_context.metrics["orders_per_user"]
 >>> print(
 ...     f"global_config.equal_var: {tt.get_config('equal_var')}\n"
 ...     f"global_config.use_t: {tt.get_config('use_t')}\n\n"

@@ -5,7 +5,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import narwhals as nw
-import narwhals.typing
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -15,6 +14,7 @@ import sqlglot
 import tea_tasting.aggr
 import tea_tasting.backends
 import tea_tasting.data
+from tests._helpers import _compare_aggrs
 from tests.backends._helpers import (
     _assert_aggr,
     _assert_no_sample_conditions,
@@ -88,96 +88,14 @@ class CountingFakeTable(FakeTable):
 
 
 @pytest.fixture
-def aggr_spec() -> tea_tasting.aggr.AggrSpec:
-    return tea_tasting.aggr.AggrSpec(
-        mean_cols=("sessions", "orders"),
-        var_cols=("sessions", "orders"),
-        cov_cols=(("sessions", "orders"),),
-    )
-
-
-@pytest.fixture
-def cols() -> tuple[str, ...]:
-    return ("sessions", "orders", "revenue")
-
-
-@pytest.fixture
 def aggr_specs(
     aggr_spec: tea_tasting.aggr.AggrSpec,
 ) -> tea_tasting.aggr.AggrSpecs:
     return tea_tasting.aggr.AggrSpecs(aggr_spec)
 
 
-@pytest.fixture
-def correct_aggr(data_arrow: pa.Table) -> tea_tasting.aggr.Aggregate:
-    return tea_tasting.aggr.Aggregate(
-        count=data_arrow.num_rows,
-        means={
-            "sessions": pc.mean(data_arrow["sessions"]).as_py(),
-            "orders": pc.mean(data_arrow["orders"]).as_py(),
-        },
-        vars={
-            "sessions": pc.variance(data_arrow["sessions"], ddof=1).as_py(),
-            "orders": pc.variance(data_arrow["orders"], ddof=1).as_py(),
-        },
-        covs={
-            ("orders", "sessions"): np.cov(
-                data_arrow["sessions"].combine_chunks().to_numpy(zero_copy_only=False),
-                data_arrow["orders"].combine_chunks().to_numpy(zero_copy_only=False),
-                ddof=1,
-            )[0, 1],
-        },
-    )
-
-
-@pytest.fixture
-def correct_aggr_by_variant(
-    data_arrow: pa.Table,
-) -> dict[Hashable, tea_tasting.aggr.Aggregate]:
-    variant_col = data_arrow["variant"]
-    aggr_by_variant = {}
-    for variant in variant_col.unique().to_pylist():
-        variant_data = data_arrow.filter(pc.equal(variant_col, pa.scalar(variant)))
-        aggr_by_variant |= {variant: tea_tasting.aggr.Aggregate(
-            count=variant_data.num_rows,
-            means={
-                "sessions": pc.mean(variant_data["sessions"]).as_py(),
-                "orders": pc.mean(variant_data["orders"]).as_py(),
-            },
-            vars={
-                "sessions": pc.variance(variant_data["sessions"], ddof=1).as_py(),
-                "orders": pc.variance(variant_data["orders"], ddof=1).as_py(),
-            },
-            covs={
-                ("orders", "sessions"): np.cov(
-                    variant_data["sessions"]
-                    .combine_chunks()
-                    .to_numpy(zero_copy_only=False),
-                    variant_data["orders"]
-                    .combine_chunks()
-                    .to_numpy(zero_copy_only=False),
-                    ddof=1,
-                )[0, 1],
-            },
-        )}
-    return aggr_by_variant
-
-
-@pytest.fixture
-def correct_gran(
-    data_arrow: pa.Table,
-    cols: tuple[str, ...],
-) -> dict[Hashable, pa.Table]:
-    variant_col = data_arrow["variant"]
-    table = data_arrow.select(cols)
-    return {
-        variant: table.filter(pc.equal(variant_col, pa.scalar(variant)))
-        for variant in variant_col.unique().to_pylist()
-    }
-
-
 def test_read_aggregates_no_groups(
-    data: narwhals.typing.IntoFrame,
+    data: tea_tasting.data.Table,
     aggr_spec: tea_tasting.aggr.AggrSpec,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
     correct_aggr: tea_tasting.aggr.Aggregate,
@@ -186,7 +104,7 @@ def test_read_aggregates_no_groups(
     _compare_aggrs(aggrs[aggr_spec.all_cols], correct_aggr)
 
 def test_read_aggregates_groups(
-    data: narwhals.typing.IntoFrame,
+    data: tea_tasting.data.Table,
     aggr_spec: tea_tasting.aggr.AggrSpec,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
     correct_aggr_by_variant: dict[Hashable, tea_tasting.aggr.Aggregate],
@@ -198,7 +116,6 @@ def test_read_aggregates_groups(
     )
     _compare_aggrs(aggrs_by_variant[0][aggr_spec.all_cols], correct_aggr_by_variant[0])
     _compare_aggrs(aggrs_by_variant[1][aggr_spec.all_cols], correct_aggr_by_variant[1])
-
 
 def test_read_aggregates_accepts_precomputed() -> None:
     aggrs = tea_tasting.aggr.Aggregates({(): tea_tasting.aggr.Aggregate(count=1)})
@@ -224,24 +141,14 @@ def test_read_aggregates_accepts_precomputed_mapping(
     assert aggrs_by_variant is aggrs_mapping
 
 def test_read_aggregates_custom_backend(data_arrow: pa.Table) -> None:
+    spec = tea_tasting.aggr.AggrSpec(
+        mean_cols=("sessions", "orders"),
+        var_cols=("sessions",),
+    )
     aggrs = tea_tasting.data.read_aggregates(
-        FakeTable(data_arrow),
-        tea_tasting.aggr.AggrSpecs(tea_tasting.aggr.AggrSpec(
-            mean_cols=("sessions", "orders"),
-            var_cols=("sessions",),
-        )),
+        FakeTable(data_arrow), tea_tasting.aggr.AggrSpecs(spec),
     )
-    aggr = aggrs[("orders", "sessions")]
-    assert aggr.count == data_arrow.num_rows
-    assert aggr.means["sessions"] == pytest.approx(
-        pc.mean(data_arrow["sessions"]).as_py(),
-    )
-    assert aggr.means["orders"] == pytest.approx(
-        pc.mean(data_arrow["orders"]).as_py(),
-    )
-    assert aggr.vars["sessions"] == pytest.approx(
-        pc.variance(data_arrow["sessions"], ddof=1).as_py(),
-    )
+    _assert_aggr(aggrs[spec.all_cols], data_arrow, spec)
 
 
 def test_read_aggregates_uses_complete_cases_per_sample() -> None:
@@ -321,9 +228,7 @@ def test_read_aggregates_recomputes_count_only(
     adapter = _make_adapter(backend, data)
     spec = tea_tasting.aggr.AggrSpec(all_cols=("a",))
     calls = _track_fetches(backend, monkeypatch)
-
     aggrs = tea_tasting.data.read_aggregates(adapter, tea_tasting.aggr.AggrSpecs(spec))
-
     assert len(calls) == 2
     _assert_aggr(aggrs[spec.all_cols], data, spec)
 
@@ -419,7 +324,7 @@ def test_read_aggregates_batches_recomputation(
 
 
 def test_read_granular_no_groups(
-    data: narwhals.typing.IntoFrame,
+    data: tea_tasting.data.Table,
     cols: tuple[str, ...],
     data_arrow: pa.Table,
 ) -> None:
@@ -427,7 +332,7 @@ def test_read_granular_no_groups(
     assert gran.equals(data_arrow.select(cols))
 
 def test_read_granular_groups(
-    data: narwhals.typing.IntoFrame,
+    data: tea_tasting.data.Table,
     cols: tuple[str, ...],
     correct_gran: dict[Hashable, pa.Table],
 ) -> None:
@@ -512,13 +417,3 @@ def test_read_variants_custom_backend(data_arrow: pa.Table) -> None:
         0,
         1,
     }
-
-
-def _compare_aggrs(
-    left: tea_tasting.aggr.Aggregate,
-    right: tea_tasting.aggr.Aggregate,
-) -> None:
-    assert left.count == pytest.approx(right.count)
-    assert left.means == pytest.approx(right.means)
-    assert left.vars == pytest.approx(right.vars)
-    assert left.covs == pytest.approx(right.covs)

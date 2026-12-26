@@ -68,6 +68,7 @@ class IbisTable(BaseTable):  # noqa: D101
         self.has_cov = has_cov
         self.chunk_size = chunk_size
 
+
     def drop_nulls(self, *cols: str) -> IbisTable:
         """Return a lazy table with nulls removed from the selected columns.
 
@@ -307,7 +308,6 @@ def _aggr_exprs(
         )
     return exprs
 
-
 def _sample_var(
     data: ibis.expr.types.Table,
     index: int,
@@ -319,7 +319,6 @@ def _sample_var(
     if has_var:
         return _if_valid(condition, data[col].cast("float")).var(how="sample")
     return _fallback_sample_aggr(data[_CENTERED_SQUARE.format(index, col)])
-
 
 def _sample_cov(
     data: ibis.expr.types.Table,
@@ -336,15 +335,12 @@ def _sample_cov(
         return left_expr.cov(right_expr, how="sample")
     return _fallback_sample_aggr(data[_CENTERED_PRODUCT.format(index, left, right)])
 
-
 def _fallback_sample_aggr(
     product_expr: ibis.expr.types.Column,
 ) -> ibis.expr.types.Value:
     import ibis  # noqa: PLC0415
-
     count = product_expr.count()
     return (count > 1).ifelse(product_expr.sum() / (count - 1), ibis.null())  # ty:ignore[unsupported-operator]
-
 
 def _mean_over(
     data: ibis.expr.types.Table,
@@ -352,11 +348,9 @@ def _mean_over(
     group_col: str | None,
 ) -> ibis.expr.types.NumericValue:
     import ibis  # noqa: PLC0415
-
     return expr.mean().over(ibis.window(  # ty:ignore[missing-attribute]
         group_by=data[group_col] if group_col is not None else None,
     ))
-
 
 def _condition(
     data: ibis.expr.types.Table,
@@ -368,13 +362,11 @@ def _condition(
         condition = predicate if condition is None else condition & predicate
     return condition
 
-
 def _if_valid(
     condition: ibis.expr.types.BooleanValue | None,
     expr: ibis.expr.types.NumericValue,
 ) -> ibis.expr.types.NumericColumn:
     import ibis  # noqa: PLC0415
-
     if condition is None:
         return expr  # ty: ignore[invalid-explicit-return]
     return condition.ifelse(expr, ibis.null())  # ty: ignore[invalid-explicit-return]

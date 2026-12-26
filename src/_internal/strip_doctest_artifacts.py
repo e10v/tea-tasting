@@ -15,6 +15,7 @@ class StripDoctestArtifactsPreprocessor(markdown.preprocessors.Preprocessor):
     def run(self, lines: list[str]) -> list[str]:
         return [RE_DOCTEST.sub("", line) for line in lines]
 
+
 class StripDoctestArtifactsExtension(markdown.extensions.Extension):
     def extendMarkdown(self, md: markdown.Markdown) -> None:
         md.preprocessors.register(
@@ -22,6 +23,7 @@ class StripDoctestArtifactsExtension(markdown.extensions.Extension):
             "strip_doctest_artifacts",
             175,
         )
+
 
 def makeExtension(**kwargs: dict[str, object]) -> StripDoctestArtifactsExtension:
     return StripDoctestArtifactsExtension(**kwargs)

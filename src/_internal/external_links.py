@@ -26,6 +26,7 @@ class ExternalLinksTreeprocessor(markdown.treeprocessors.Treeprocessor):
                 a.set("target", "_blank")
                 a.set("rel", "noopener")
 
+
 class ExternalLinksExtension(markdown.extensions.Extension):
     def extendMarkdown(self, md: markdown.Markdown) -> None:
         md.treeprocessors.register(
@@ -33,6 +34,7 @@ class ExternalLinksExtension(markdown.extensions.Extension):
             "external_links",
             -1000,
         )
+
 
 def makeExtension(**kwargs: dict[str, object]) -> ExternalLinksExtension:
     return ExternalLinksExtension(**kwargs)

@@ -85,7 +85,6 @@ def get_out_of_sync_examples() -> list[Path]:
             out_of_sync.append(path)
     return out_of_sync
 
-
 def sync_examples() -> bool:
     updated = False
     for name, deps in GUIDES.items():
@@ -93,11 +92,9 @@ def sync_examples() -> bool:
         content = convert_guide(name, deps)
         if path.exists() and path.read_text(encoding="utf-8") == content:
             continue
-
         path.write_text(content, encoding="utf-8")
         updated = True
     return updated
-
 
 def normalize_example_for_check(code: str) -> str:
     return RE_GENERATED_WITH.sub('__generated_with = "<ignored>"', code)

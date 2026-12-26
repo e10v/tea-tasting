@@ -150,6 +150,7 @@ class Float(_NumericBase, float):  # ty: ignore[incompatible-method-override]
         instance.fill_zero_div = fill_zero_div
         return instance
 
+
 class Int(_NumericBase, int):  # ty: ignore[incompatible-method-override]
     """Integer that gracefully handles division by zero errors."""
     def __new__(

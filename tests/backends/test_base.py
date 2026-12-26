@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 
 import tea_tasting.aggr
@@ -49,10 +51,9 @@ def test_get_aggregates_fails_on_ambiguous_folded_alias() -> None:
     spec = tea_tasting.aggr.AggrSpec(mean_cols=("x",))
     with pytest.raises(KeyError, match="Ambiguous result column name"):
         tea_tasting.backends.base._get_aggregates(
-        [{"__COUNT__0__": 2, "__MEAN__0__X__": 1, "__Mean__0__x__": 2}],
+            [{"__COUNT__0__": 2, "__MEAN__0__X__": 1, "__Mean__0__x__": 2}],
             tea_tasting.aggr.AggrSpecs(spec),
         )
-
 
 def test_get_aggregates_converts_null_to_nan() -> None:
     spec = tea_tasting.aggr.AggrSpec(mean_cols=("x",))
@@ -60,6 +61,4 @@ def test_get_aggregates_converts_null_to_nan() -> None:
         [{"__COUNT__0__": 0, "__MEAN__0__X__": None}],
         tea_tasting.aggr.AggrSpecs(spec),
     )
-    aggr = aggrs[spec.all_cols]
-
-    assert aggr.means["x"] != aggr.means["x"]
+    assert math.isnan(aggrs[spec.all_cols].means["x"])

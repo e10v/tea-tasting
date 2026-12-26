@@ -50,12 +50,10 @@ def is_synced(readme_path: Path, index_path: Path) -> bool:
         encoding="utf-8",
     )
 
-
 def sync_readme(readme_path: Path, index_path: Path) -> bool:
     readme_text = readme_path.read_text(encoding="utf-8")
     if index_path.exists() and readme_text == index_path.read_text(encoding="utf-8"):
         return False
-
     index_path.write_text(readme_text, encoding="utf-8")
     return True
 

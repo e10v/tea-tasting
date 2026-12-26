@@ -224,14 +224,10 @@ class Bootstrap(MetricBaseGranular[BootstrapResult]):  # noqa: D101
             treat: npt.NDArray[np.number],
             axis: int = -1,
         ) -> npt.NDArray[np.number]:
-            contr_stat = self.statistic(contr, axis=axis)
-            treat_stat = self.statistic(treat, axis=axis)
-
-            effect_size = treat_stat - contr_stat
-            with np.errstate(divide="ignore", invalid="ignore"):
-                rel_effect_size = np.divide(treat_stat, contr_stat) - 1
-
-            return np.stack((effect_size, rel_effect_size), axis=0)
+            return np.stack(_effect_sizes(
+                self.statistic(contr, axis=axis),
+                self.statistic(treat, axis=axis),
+            ))
 
         contr = _select_as_numpy(control, self.columns)
         treat = _select_as_numpy(treatment, self.columns)
@@ -248,7 +244,9 @@ class Bootstrap(MetricBaseGranular[BootstrapResult]):  # noqa: D101
                 rel_effect_size_ci_upper=float("nan"),
             )
 
-        stat = statistic(contr, treat, axis=0)
+        contr_stat = self.statistic(contr, axis=0)
+        treat_stat = self.statistic(treat, axis=0)
+        effect_size, rel_effect_size = _effect_sizes(contr_stat, treat_stat)
         result = scipy.stats.bootstrap(
             (contr, treat),
             statistic,
@@ -263,12 +261,12 @@ class Bootstrap(MetricBaseGranular[BootstrapResult]):  # noqa: D101
         ci = result.confidence_interval
 
         return BootstrapResult(
-            control=float(self.statistic(contr, axis=0)),
-            treatment=float(self.statistic(treat, axis=0)),
-            effect_size=float(stat[0]),
+            control=float(contr_stat),
+            treatment=float(treat_stat),
+            effect_size=float(effect_size),
             effect_size_ci_lower=float(ci.low[0]),
             effect_size_ci_upper=float(ci.high[0]),
-            rel_effect_size=float(stat[1]),
+            rel_effect_size=float(rel_effect_size),
             rel_effect_size_ci_lower=float(ci.low[1]),
             rel_effect_size_ci_upper=float(ci.high[1]),
         )
@@ -284,6 +282,15 @@ def _select_as_numpy(
         data[col].combine_chunks().to_numpy(zero_copy_only=False)
         for col in columns
     ])
+
+def _effect_sizes(
+    control: npt.NDArray[np.number],
+    treatment: npt.NDArray[np.number],
+) -> tuple[npt.NDArray[np.number], npt.NDArray[np.number]]:
+    effect_size = treatment - control
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel_effect_size = np.divide(treatment, control) - 1
+    return effect_size, rel_effect_size
 
 
 class Quantile(Bootstrap):  # noqa: D101

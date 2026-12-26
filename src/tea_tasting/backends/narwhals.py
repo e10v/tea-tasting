@@ -202,8 +202,9 @@ def _aggregate(
     has_cov = narwhals_frame.cov == "full" or (
         narwhals_frame.cov == "ungrouped_only" and group_col is None
     )
+    fallback_cov = not has_cov and any(spec.cov_cols for spec in aggr_specs.values())
     frame = _add_value_cols(frame, aggr_specs)
-    if not has_cov and any(spec.cov_cols for spec in aggr_specs.values()):
+    if fallback_cov:
         frame = _add_centered_product_cols(frame, aggr_specs, group_col)
 
     exprs = _aggr_exprs(aggr_specs, has_cov=has_cov)
@@ -212,7 +213,7 @@ def _aggregate(
         if group_col is None
         else frame.group_by(group_col).agg(*exprs)
     )
-    if not has_cov and any(spec.cov_cols for spec in aggr_specs.values()):
+    if fallback_cov:
         frame = _add_fallback_cov(frame, aggr_specs)
 
     rows = frame.collect().to_arrow().to_pylist()
@@ -245,7 +246,6 @@ def _add_value_cols(
         )
     return frame.with_columns(*exprs) if exprs else frame
 
-
 def _add_centered_product_cols(
     frame: nw.LazyFrame,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
@@ -267,7 +267,6 @@ def _add_centered_product_cols(
                 ),
             )
     return frame.with_columns(*exprs)
-
 
 def _aggr_exprs(
     aggr_specs: tea_tasting.aggr.AggrSpecs,
@@ -312,7 +311,6 @@ def _aggr_exprs(
                 ))
     return exprs
 
-
 def _add_fallback_cov(
     frame: nw.LazyFrame,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
@@ -333,10 +331,8 @@ def _add_fallback_cov(
         for name in (_COV_SUM, _COV_COUNT)
     ))
 
-
 def _value(index: int, spec: tea_tasting.aggr.AggrSpec, col: str) -> nw.Expr:
     return nw.col(_VALUE.format(index, col) if spec.all_cols else _FLOAT.format(col))
-
 
 def _condition(aggr_spec: tea_tasting.aggr.AggrSpec) -> nw.Expr | None:
     condition = None
@@ -344,7 +340,6 @@ def _condition(aggr_spec: tea_tasting.aggr.AggrSpec) -> nw.Expr | None:
         predicate = ~nw.col(col).is_null()
         condition = predicate if condition is None else condition & predicate
     return condition
-
 
 def _if_valid(condition: nw.Expr | None, expr: nw.Expr) -> nw.Expr:
     return expr if condition is None else nw.when(condition).then(expr)

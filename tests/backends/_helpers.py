@@ -1,23 +1,22 @@
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Any
 
 import duckdb
 import narwhals as nw
-import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
-import pytest
 import sqlglot
 
 import tea_tasting.aggr
 import tea_tasting.backends
 import tea_tasting.backends._executor
+from tests._helpers import _compare_aggrs, _expected_aggr
 
 
 if TYPE_CHECKING:
     import ibis.expr.types
+    import pytest
 
 
 def _sample_data(*, nullable: bool) -> pa.Table:
@@ -133,25 +132,10 @@ def _assert_aggr(
     data: pa.Table,
     spec: tea_tasting.aggr.AggrSpec,
 ) -> None:
-    assert set(aggr.means) == set(spec.mean_cols)
-    assert set(aggr.vars) == set(spec.var_cols)
-    assert set(aggr.covs) == set(spec.cov_cols)
     sample = data
     for col in spec.all_cols:
         sample = sample.filter(pc.is_valid(sample[col]))
-    assert aggr.count == sample.num_rows
-    for col, value in aggr.means.items():
-        mean = pc.mean(sample[col]).as_py()
-        assert value == pytest.approx(math.nan if mean is None else mean, nan_ok=True)
-    for col, value in aggr.vars.items():
-        var = pc.variance(sample[col], ddof=1).as_py()
-        assert value == pytest.approx(math.nan if var is None else var, nan_ok=True)
-    for (left, right), value in aggr.covs.items():
-        covariance = (
-            np.cov(sample[left].to_numpy(), sample[right].to_numpy(), ddof=1)[0, 1]
-            if sample.num_rows > 1 else math.nan
-        )
-        assert value == pytest.approx(covariance, nan_ok=True)
+    _compare_aggrs(aggr, _expected_aggr(sample, spec))
 
 
 def _row_filters(query: sqlglot.exp.Expr) -> list[sqlglot.exp.Where]:

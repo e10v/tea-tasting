@@ -70,7 +70,6 @@ def make_users_data(
 ) -> pl.DataFrame:
     ...
 
-
 def make_users_data(
     *,
     covariates: bool = False,
@@ -288,7 +287,6 @@ def make_sessions_data(
     return_type: Literal["polars"],
 ) -> pl.DataFrame:
     ...
-
 
 def make_sessions_data(
     *,

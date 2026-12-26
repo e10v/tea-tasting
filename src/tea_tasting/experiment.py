@@ -167,10 +167,11 @@ class ExperimentPowerResult(
     @tea_tasting.utils._cache_method
     def to_dicts(self) -> tuple[dict[str, object], ...]:
         """Convert the result to a sequence of dictionaries."""
-        dicts = ()
-        for metric, results in self.items():
-            dicts = (*dicts, *({"metric": metric} | d for d in results.to_dicts()))
-        return dicts
+        return tuple(
+            {"metric": metric} | result
+            for metric, results in self.items()
+            for result in results.to_dicts()
+        )
 
 
 class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
@@ -405,7 +406,12 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         """Simulate the experiment analysis multiple times.
 
         Args:
-            data: Experimental data or a callable that generates the data.
+            data: A table to split into variants for each simulation, or a callable
+                that accepts a NumPy random generator as the keyword argument `rng`.
+                If the callable returns a table with a variant column, use that
+                split. For metrics based on aggregated statistics, the callable
+                can also return a mapping from variant IDs to `Aggregates`.
+                In that case, keep `ratio=1` and `treat=None`.
             n_simulations: Number of simulations.
             rng: Pseudorandom number generator or seed.
             ratio: Ratio of the number of users in treatment relative to control.

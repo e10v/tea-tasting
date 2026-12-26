@@ -32,12 +32,13 @@ def test_narwhals_frame_init(data_narwhals: narwhals.typing.IntoFrame) -> None:
         adapter._frame.implementation
     ]
 
-
 @pytest.mark.parametrize("cov", ["full", "ungrouped_only", "none"])
-def test_narwhals_frame_init_cov(cov: str, data_arrow: pa.Table) -> None:
-    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(data_arrow, cov=cov)  # ty: ignore[invalid-argument-type]
+def test_narwhals_frame_init_cov(
+    cov: Literal["full", "ungrouped_only", "none"],
+    data_arrow: pa.Table,
+) -> None:
+    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(data_arrow, cov=cov)
     assert adapter.cov == cov
-
 
 def test_narwhals_frame_init_cov_invalid(data_arrow: pa.Table) -> None:
     with pytest.raises(ValueError, match="cov"):
@@ -66,14 +67,11 @@ def test_narwhals_frame_select_col_unique_projects_column(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original_collect = nw.LazyFrame.collect
-
     def collect(frame: nw.LazyFrame, *args: Any, **kwargs: Any) -> nw.DataFrame:
         assert frame.collect_schema().names() == ["variant"]
         return original_collect(frame, *args, **kwargs)
-
     monkeypatch.setattr(nw.LazyFrame, "collect", collect)
     assert set(adapter.select_col_unique("variant")) == {0, 1}
-
 
 def test_narwhals_frame_group_by(
     adapter: tea_tasting.backends.narwhals.NarwhalsFrame,
@@ -82,7 +80,6 @@ def test_narwhals_frame_group_by(
     assert isinstance(grouped, tea_tasting.backends.narwhals.NarwhalsFrameGroupBy)
     assert grouped.narwhals_frame is adapter
     assert grouped.by == "variant"
-
 
 @pytest.mark.parametrize("implementation", ["pandas", "polars", "pyarrow"])
 @pytest.mark.parametrize("cov", ["auto", "none"])
@@ -100,10 +97,10 @@ def test_narwhals_frame_aggregate_float32(
     if implementation == "pandas":
         frame = data.to_pandas()
     elif implementation == "polars":
-        frame = pl.from_arrow(data)
+        frame = pl.DataFrame(data)
     else:
         frame = data
-    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(frame, cov=cov)  # ty: ignore[invalid-argument-type]
+    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(frame, cov=cov)
     specs = tea_tasting.aggr.AggrSpecs(*(
         tea_tasting.aggr.AggrSpec(
             mean_cols=("x", "y"),
@@ -128,7 +125,6 @@ def test_narwhals_frame_aggregate_float32(
             assert aggr.covs == pytest.approx(
                 {("x", "y"): np.cov(x, 2 * x, ddof=1)[0, 1]}, rel=1e-12,
             )
-
 
 @pytest.mark.parametrize("cov", ["auto", "none"])
 def test_narwhals_frame_aggregate_preserves_group_keys(
@@ -157,12 +153,12 @@ def test_narwhals_frame_aggregate_preserves_group_keys(
 
 
 @pytest.mark.parametrize("cov", ["none", "ungrouped_only"])
-def test_narwhals_frame_aggregate_nulls(cov: str) -> None:
+def test_narwhals_frame_aggregate_nulls(cov: Literal["none", "ungrouped_only"]) -> None:
     data = pa.table({
         "left": [1.0, 2.0, None, 4.0, 10.0, 20.0, 30.0, None],
         "right": [2.0, 4.0, 100.0, None, 1.0, None, 3.0, 4.0],
     })
-    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(data, cov=cov)  # ty: ignore[invalid-argument-type]
+    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(data, cov=cov)
     aggrs = adapter.aggregate(
         tea_tasting.aggr.AggrSpecs(tea_tasting.aggr.AggrSpec(
             mean_cols=(),
@@ -185,13 +181,15 @@ def test_narwhals_frame_aggregate_nulls(cov: str) -> None:
 
 
 @pytest.mark.parametrize("cov", ["none", "ungrouped_only"])
-def test_narwhals_frame_group_by_aggregate_nulls(cov: str) -> None:
+def test_narwhals_frame_group_by_aggregate_nulls(
+    cov: Literal["none", "ungrouped_only"],
+) -> None:
     data = pa.table({
         "group": [0, 0, 0, 0, 1, 1, 1, 1],
         "left": [1.0, 2.0, None, 4.0, 10.0, 20.0, 30.0, None],
         "right": [2.0, 4.0, 100.0, None, 1.0, None, 3.0, 4.0],
     })
-    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(data, cov=cov)  # ty: ignore[invalid-argument-type]
+    adapter = tea_tasting.backends.narwhals.NarwhalsFrame(data, cov=cov)
     aggrs_by_variant = adapter.group_by("group").aggregate(
         tea_tasting.aggr.AggrSpecs(tea_tasting.aggr.AggrSpec(
             mean_cols=(),
