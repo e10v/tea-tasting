@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import concurrent.futures
 from types import MappingProxyType
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, Self, TypedDict
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -61,15 +61,16 @@ class _Metric(
         if not isinstance(data, dict):
             data = tea_tasting.data.read_aggregates(
                 data,
-                aggr_cols=tea_tasting.aggr.AggrCols(mean_cols=(self.column,)),
+                aggr_specs=tea_tasting.aggr.AggrSpecs(tea_tasting.aggr.AggrSpec(mean_cols=(self.column,))),
                 variant=variant,
             )
-        aggr: dict[Hashable, tea_tasting.aggr.Aggregates] = data  # ty: ignore[invalid-assignment]
+        aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates] = data
+        key = (self.column,)
         return _MetricResultTuple(
-            control=aggr[control].mean(self.column),
-            treatment=aggr[treatment].mean(self.column),
-            effect_size=aggr[treatment].mean(self.column) -
-                aggr[control].mean(self.column),
+            control=aggrs_by_variant[control][key].mean(self.column),
+            treatment=aggrs_by_variant[treatment][key].mean(self.column),
+            effect_size=aggrs_by_variant[treatment][key].mean(self.column) -
+                aggrs_by_variant[control][key].mean(self.column),
         )
 
     def solve_power(
@@ -93,13 +94,13 @@ class _MetricAggregated(
         self.column = column
 
     @property
-    def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
-        return tea_tasting.aggr.AggrCols(mean_cols=(self.column,))
+    def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+        return tea_tasting.aggr.AggrSpec(mean_cols=(self.column,))
 
     def analyze_aggregates(
         self,
-        control: tea_tasting.aggr.Aggregates,
-        treatment: tea_tasting.aggr.Aggregates,
+        control: tea_tasting.aggr.Aggregate,
+        treatment: tea_tasting.aggr.Aggregate,
     ) -> _MetricResultTuple:
         contr_mean = control.mean(self.column)
         treat_mean = treatment.mean(self.column)
@@ -111,7 +112,7 @@ class _MetricAggregated(
 
     def solve_power_from_aggregates(
         self,
-        data: tea_tasting.aggr.Aggregates,  # noqa: ARG002
+        data: tea_tasting.aggr.Aggregate,  # noqa: ARG002
         parameter: Literal[  # noqa: ARG002
             "power", "effect_size", "rel_effect_size", "n_obs"] = "rel_effect_size",
     ) -> tea_tasting.metrics.MetricPowerResults[dict[str, Any]]:
@@ -141,6 +142,23 @@ class _MetricGranular(tea_tasting.metrics.MetricBaseGranular[_MetricResultDict])
             treatment=treat_mean,
             effect_size=treat_mean - contr_mean,
         )
+
+
+class ExperimentWithSimulationResults(tea_tasting.experiment.Experiment):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.simulation_results = tea_tasting.experiment.SimulationResults()
+        self.data = []
+        super().__init__(*args, **kwargs)
+
+    def analyze(
+        self,
+        *args: Any,
+        **kwargs: Any,
+    ) -> tea_tasting.experiment.ExperimentResult:  # ty:ignore[incompatible-method-override]
+        self.data.append(args[0])
+        result = super().analyze(*args, **kwargs)
+        self.simulation_results.append(result)
+        return result
 
 
 @pytest.fixture
@@ -236,21 +254,29 @@ def data_arrow_multi(data_arrow: pa.Table) -> pa.Table:
 
 
 @pytest.fixture
-def data_aggr(data_arrow: pa.Table) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+def aggrs_by_variant(
+    data_arrow: pa.Table,
+) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     return tea_tasting.data.read_aggregates(
         data_arrow,
-        aggr_cols=tea_tasting.aggr.AggrCols(mean_cols=("sessions", "orders")),
+        aggr_specs=tea_tasting.aggr.AggrSpecs(
+            tea_tasting.aggr.AggrSpec(mean_cols=("sessions",)),
+            tea_tasting.aggr.AggrSpec(mean_cols=("orders",)),
+        ),
         variant="variant",
     )
 
 
 @pytest.fixture
-def data_aggr_multi(
+def multi_aggrs_by_variant(
     data_arrow_multi: pa.Table,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     return tea_tasting.data.read_aggregates(
         data_arrow_multi,
-        aggr_cols=tea_tasting.aggr.AggrCols(mean_cols=("sessions", "orders")),
+        aggr_specs=tea_tasting.aggr.AggrSpecs(
+            tea_tasting.aggr.AggrSpec(mean_cols=("sessions",)),
+            tea_tasting.aggr.AggrSpec(mean_cols=("orders",)),
+        ),
         variant="variant",
     )
 
@@ -447,65 +473,6 @@ def test_experiment_analyze_gran(
         avg_revenue=ref_result["avg_revenue"])
 
 
-def test_experiment_analyze_aggregated_mapping(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
-    ref_result: tea_tasting.experiment.ExperimentResult,
-) -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_sessions": _MetricAggregated("sessions"),
-        "avg_orders": _MetricAggregated("orders"),
-    })
-    assert experiment.analyze(
-        MappingProxyType(data_aggr),
-    ) == tea_tasting.experiment.ExperimentResult(
-        avg_sessions=ref_result["avg_sessions"],
-        avg_orders=ref_result["avg_orders"],
-    )
-
-
-def test_experiment_analyze_aggregated_data_all_pairs(
-    data_aggr_multi: dict[Hashable, tea_tasting.aggr.Aggregates],
-    ref_result: tea_tasting.experiment.ExperimentResult,
-) -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_sessions": _MetricAggregated("sessions"),
-        "avg_orders": _MetricAggregated("orders"),
-    })
-    results = experiment.analyze(data_aggr_multi, control=0, all_variants=True)
-    assert results == tea_tasting.experiment.ExperimentResults({
-        (0, 1): tea_tasting.experiment.ExperimentResult(
-            avg_sessions=ref_result["avg_sessions"],
-            avg_orders=ref_result["avg_orders"],
-        ),
-        (0, 2): tea_tasting.experiment.ExperimentResult(
-            avg_sessions=ref_result["avg_sessions"],
-            avg_orders=ref_result["avg_orders"],
-        ),
-    })
-
-
-def test_experiment_analyze_aggregated_data_raises_for_non_aggregated_metric(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
-) -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_sessions": _Metric("sessions"),
-        "avg_orders": _MetricAggregated("orders"),
-    })
-    with pytest.raises(TypeError, match="not based on aggregated statistics"):
-        experiment.analyze(data_aggr)
-
-
-def test_experiment_analyze_aggregated_data_raises_for_granular_metric(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
-) -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_orders": _MetricAggregated("orders"),
-        "avg_revenue": _MetricGranular("revenue"),
-    })
-    with pytest.raises(TypeError, match="not based on aggregated statistics"):
-        experiment.analyze(data_aggr)
-
-
 def test_experiment_analyze_all_pairs(
     data_arrow_multi: pa.Table,
     ref_result: tea_tasting.experiment.ExperimentResult,
@@ -519,15 +486,6 @@ def test_experiment_analyze_all_pairs(
     assert set(results.keys()) == {(0, 1), (0, 2), (1, 2)}
     assert results[0, 1] == ref_result
     assert results[0, 2] == ref_result
-
-def test_experiment_analyze_all_pairs_raises(data_arrow_multi: pa.Table) -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_sessions": _Metric("sessions"),
-        "avg_orders": _MetricAggregated("orders"),
-        "avg_revenue": _MetricGranular("revenue"),
-    })
-    with pytest.raises(ValueError, match="all_variants"):
-        experiment.analyze(data_arrow_multi)
 
 def test_experiment_analyze_two_treatments(
     data_arrow_multi: pa.Table,
@@ -547,6 +505,75 @@ def test_experiment_analyze_two_treatments(
     })
 
 
+def test_experiment_analyze_aggregated_mapping(
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+    ref_result: tea_tasting.experiment.ExperimentResult,
+) -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_sessions": _MetricAggregated("sessions"),
+        "avg_orders": _MetricAggregated("orders"),
+    })
+    assert experiment.analyze(
+        MappingProxyType(aggrs_by_variant),
+    ) == tea_tasting.experiment.ExperimentResult(
+        avg_sessions=ref_result["avg_sessions"],
+        avg_orders=ref_result["avg_orders"],
+    )
+
+
+def test_experiment_analyze_aggregated_data_all_pairs(
+    multi_aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+    ref_result: tea_tasting.experiment.ExperimentResult,
+) -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_sessions": _MetricAggregated("sessions"),
+        "avg_orders": _MetricAggregated("orders"),
+    })
+    results = experiment.analyze(multi_aggrs_by_variant, control=0, all_variants=True)
+    assert results == tea_tasting.experiment.ExperimentResults({
+        (0, 1): tea_tasting.experiment.ExperimentResult(
+            avg_sessions=ref_result["avg_sessions"],
+            avg_orders=ref_result["avg_orders"],
+        ),
+        (0, 2): tea_tasting.experiment.ExperimentResult(
+            avg_sessions=ref_result["avg_sessions"],
+            avg_orders=ref_result["avg_orders"],
+        ),
+    })
+
+
+def test_experiment_analyze_all_pairs_raises(data_arrow_multi: pa.Table) -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_sessions": _Metric("sessions"),
+        "avg_orders": _MetricAggregated("orders"),
+        "avg_revenue": _MetricGranular("revenue"),
+    })
+    with pytest.raises(ValueError, match="all_variants"):
+        experiment.analyze(data_arrow_multi)
+
+
+def test_experiment_analyze_aggregated_data_raises_for_non_aggregated_metric(
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+) -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_sessions": _Metric("sessions"),
+        "avg_orders": _MetricAggregated("orders"),
+    })
+    with pytest.raises(TypeError, match="not based on aggregated statistics"):
+        experiment.analyze(aggrs_by_variant)
+
+
+def test_experiment_analyze_aggregated_data_raises_for_granular_metric(
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+) -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_orders": _MetricAggregated("orders"),
+        "avg_revenue": _MetricGranular("revenue"),
+    })
+    with pytest.raises(TypeError, match="not based on aggregated statistics"):
+        experiment.analyze(aggrs_by_variant)
+
+
 def test_experiment_solve_power(data_arrow: pa.Table) -> None:
     experiment = tea_tasting.experiment.Experiment(
         metric=_Metric("sessions"),
@@ -564,22 +591,6 @@ def test_experiment_solve_power(data_arrow: pa.Table) -> None:
         )),
     })
 
-
-class ExperimentWithSimulationResults(tea_tasting.experiment.Experiment):
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        self.simulation_results = tea_tasting.experiment.SimulationResults()
-        self.data = []
-        super().__init__(*args, **kwargs)
-
-    def analyze(
-        self,
-        *args: Any,
-        **kwargs: Any,
-    ) -> tea_tasting.experiment.ExperimentResult:  # ty:ignore[invalid-method-override]
-        self.data.append(args[0])
-        result = super().analyze(*args, **kwargs)
-        self.simulation_results.append(result)
-        return result
 
 def test_experiment_simulate_default(data: narwhals.typing.IntoFrame) -> None:
     experiment = ExperimentWithSimulationResults({
@@ -609,6 +620,37 @@ def test_experiment_simulate_cols(
     assert experiment.simulate(data, 10, rng=42) == experiment.simulation_results
     assert set(experiment.data[0].column_names) == set(data_arrow.column_names)
 
+
+def test_experiment_simulate_treat() -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_sessions": _MetricAggregated("sessions"),
+        "avg_orders": _MetricGranular("orders"),
+        "avg_revenue": _Metric("revenue"),
+    })
+    data = tea_tasting.datasets.make_users_data(
+        rng=42,
+        n_users=1000,
+        orders_uplift=0,
+        revenue_uplift=0,
+    )
+    def treat(data: pa.Table) -> pa.Table:
+        return (
+            data.drop_columns(["orders", "revenue"])
+            .append_column("orders", pc.multiply(data["orders"], pa.scalar(1.1)))
+            .append_column("revenue", pc.multiply(data["revenue"], pa.scalar(1.1)))
+        )
+    results = experiment.simulate(data, 100, rng=42, treat=treat)
+    means = (
+        results.to_polars()
+        .select("metric", "effect_size")
+        .group_by("metric").mean()
+        .sort("metric")
+    )
+    assert means.item(2, "effect_size") == pytest.approx(0, abs=0.001)
+    assert means.item(0, "effect_size") == pytest.approx(0.05, rel=0.1)
+    assert means.item(1, "effect_size") == pytest.approx(0.5, rel=0.1)
+
+
 def test_experiment_simulate_callable() -> None:
     experiment = ExperimentWithSimulationResults({
         "avg_sessions": _MetricAggregated("sessions"),
@@ -630,57 +672,24 @@ def test_experiment_simulate_callable_aggregated() -> None:
         "avg_sessions": _MetricAggregated("sessions"),
         "avg_orders": _MetricAggregated("orders"),
     })
-    aggrs = []
+    simulated_aggrs = []
     def make_data(
         rng: np.random.Generator,
     ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
         table = tea_tasting.datasets.make_users_data(rng=rng, n_users=100)
-        aggr = tea_tasting.data.read_aggregates(
+        aggrs_by_variant = tea_tasting.data.read_aggregates(
             table,
-            aggr_cols=tea_tasting.aggr.AggrCols(mean_cols=("sessions", "orders")),
+            aggr_specs=tea_tasting.aggr.AggrSpecs(
+                tea_tasting.aggr.AggrSpec(mean_cols=("sessions",)),
+                tea_tasting.aggr.AggrSpec(mean_cols=("orders",)),
+            ),
             variant="variant",
         )
-        aggrs.append(aggr)
-        return aggr
+        simulated_aggrs.append(aggrs_by_variant)
+        return aggrs_by_variant
     results = experiment.simulate(make_data, 10, rng=42)
     assert results == experiment.simulation_results
-    assert results[0] == experiment.analyze(aggrs[0])
-
-
-def test_experiment_simulate_callable_aggregated_raises_for_ratio() -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_sessions": _MetricAggregated("sessions"),
-    })
-    def make_data(
-        rng: np.random.Generator,
-    ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
-        return tea_tasting.data.read_aggregates(
-            tea_tasting.datasets.make_users_data(rng=rng, n_users=100),
-            aggr_cols=tea_tasting.aggr.AggrCols(mean_cols=("sessions",)),
-            variant="variant",
-        )
-    with pytest.raises(ValueError, match="ratio parameter"):
-        experiment.simulate(make_data, 1, rng=42, ratio=2)
-
-
-def test_experiment_simulate_callable_aggregated_raises_for_treat() -> None:
-    experiment = tea_tasting.experiment.Experiment({
-        "avg_sessions": _MetricAggregated("sessions"),
-    })
-    def make_data(
-        rng: np.random.Generator,
-    ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
-        return tea_tasting.data.read_aggregates(
-            tea_tasting.datasets.make_users_data(rng=rng, n_users=100),
-            aggr_cols=tea_tasting.aggr.AggrCols(mean_cols=("sessions",)),
-            variant="variant",
-        )
-
-    def treat(data: pa.Table) -> pa.Table:
-        return data
-
-    with pytest.raises(ValueError, match="treat parameter"):
-        experiment.simulate(make_data, 1, rng=42, treat=treat)
+    assert results[0] == experiment.analyze(simulated_aggrs[0])
 
 
 def test_experiment_simulate_map(data_arrow: pa.Table) -> None:
@@ -713,7 +722,7 @@ def test_experiment_simulate_progress(data_arrow: pa.Table) -> None:
     events: list[object] = []
 
     class ProgressBar:
-        def __enter__(self) -> ProgressBar:
+        def __enter__(self) -> Self:
             events.append("__enter__")
             return self
 
@@ -723,11 +732,7 @@ def test_experiment_simulate_progress(data_arrow: pa.Table) -> None:
         def update(self, n: int) -> None:
             events.append(n)
 
-    def progress(
-        *args: object,
-        total: int,
-        **kwargs: object,  # noqa: ARG001
-    ) -> ProgressBar:
+    def progress(*args: object, total: int, **kwargs: object) -> ProgressBar:  # noqa: ARG001
         events.append((args, total))
         return ProgressBar()
 
@@ -772,31 +777,63 @@ def test_experiment_simulate_progress_marimo(data_arrow: pa.Table) -> None:
     assert results == experiment.simulate(data_arrow, 2, rng=42)
 
 
-def test_experiment_simulate_treat() -> None:
+def test_experiment_simulate_preserves_sample_columns() -> None:
+    class EligibleMetric(_MetricAggregated):
+        @property
+        def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+            return tea_tasting.aggr.AggrSpec(
+                mean_cols=(self.column,),
+                all_cols=(self.column, "eligible"),
+            )
+
+    data = pa.table({
+        "x": [1.0, 1000.0, 1.0, 1000.0] * 25,
+        "eligible": [True, None, False, None] * 25,
+        "unused": [0] * 100,
+    })
+    experiment = ExperimentWithSimulationResults({"mean": EligibleMetric("x")})
+    results = experiment.simulate(data, 1, rng=42)
+
+    assert len(results) == 1
+    for result, simulated_data in zip(results, experiment.data, strict=True):
+        assert set(simulated_data.column_names) == {"x", "eligible", "variant"}
+        assert simulated_data["eligible"].equals(data["eligible"])
+        assert result["mean"] == _MetricResultTuple(
+            control=1.0, treatment=1.0, effect_size=0.0,
+        )
+
+
+def test_experiment_simulate_callable_aggregated_raises_for_ratio() -> None:
     experiment = tea_tasting.experiment.Experiment({
         "avg_sessions": _MetricAggregated("sessions"),
-        "avg_orders": _MetricGranular("orders"),
-        "avg_revenue": _Metric("revenue"),
     })
-    data = tea_tasting.datasets.make_users_data(
-        rng=42,
-        n_users=1000,
-        orders_uplift=0,
-        revenue_uplift=0,
-    )
-    def treat(data: pa.Table) -> pa.Table:
-        return (
-            data.drop_columns(["orders", "revenue"])
-            .append_column("orders", pc.multiply(data["orders"], pa.scalar(1.1)))
-            .append_column("revenue", pc.multiply(data["revenue"], pa.scalar(1.1)))
+    def make_data(
+        rng: np.random.Generator,
+    ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+        return tea_tasting.data.read_aggregates(
+            tea_tasting.datasets.make_users_data(rng=rng, n_users=100),
+            aggr_specs=tea_tasting.aggr.AggrSpecs(tea_tasting.aggr.AggrSpec(mean_cols=("sessions",))),
+            variant="variant",
         )
-    results = experiment.simulate(data, 100, rng=42, treat=treat)
-    means = (
-        results.to_polars()
-        .select("metric", "effect_size")
-        .group_by("metric").mean()
-        .sort("metric")
-    )
-    assert means.item(2, "effect_size") == pytest.approx(0, abs=0.001)
-    assert means.item(0, "effect_size") == pytest.approx(0.05, rel=0.1)
-    assert means.item(1, "effect_size") == pytest.approx(0.5, rel=0.1)
+    with pytest.raises(ValueError, match="ratio parameter"):
+        experiment.simulate(make_data, 1, rng=42, ratio=2)
+
+
+def test_experiment_simulate_callable_aggregated_raises_for_treat() -> None:
+    experiment = tea_tasting.experiment.Experiment({
+        "avg_sessions": _MetricAggregated("sessions"),
+    })
+    def make_data(
+        rng: np.random.Generator,
+    ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+        return tea_tasting.data.read_aggregates(
+            tea_tasting.datasets.make_users_data(rng=rng, n_users=100),
+            aggr_specs=tea_tasting.aggr.AggrSpecs(tea_tasting.aggr.AggrSpec(mean_cols=("sessions",))),
+            variant="variant",
+        )
+
+    def treat(data: pa.Table) -> pa.Table:
+        return data
+
+    with pytest.raises(ValueError, match="treat parameter"):
+        experiment.simulate(make_data, 1, rng=42, treat=treat)

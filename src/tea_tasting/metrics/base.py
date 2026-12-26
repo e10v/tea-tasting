@@ -43,12 +43,6 @@ MetricResultT = TypeVar("MetricResultT", bound=MetricResult)
 MetricPowerResultT = TypeVar("MetricPowerResultT", bound=MetricPowerResult)
 
 
-def _result_to_dict(result: MetricResult) -> dict[str, object]:
-    if isinstance(result, Mapping):
-        return dict(result.items())  # ty: ignore[invalid-return-type]
-    return dict(result._asdict().items())
-
-
 class MetricPowerResults(
     tea_tasting.utils.DictsReprMixin,
     UserList[MetricPowerResultT],
@@ -109,14 +103,14 @@ class PowerBase[MetricPowerResultsT: MetricPowerResults](
         """
 
 
-class _HasAggrCols(abc.ABC):
+class _HasAggrSpec(abc.ABC):
     @property
     @abc.abstractmethod
-    def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
-        """Columns to be aggregated for an analysis."""
+    def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+        """Aggregation specification for an analysis."""
 
 
-class MetricBaseAggregated(MetricBase[MetricResultT], _HasAggrCols):
+class MetricBaseAggregated(MetricBase[MetricResultT], _HasAggrSpec):
     """Base class for metrics, which are analyzed using aggregated statistics."""
     @overload
     def analyze(
@@ -157,29 +151,28 @@ class MetricBaseAggregated(MetricBase[MetricResultT], _HasAggrCols):
             Analysis result.
         """
         tea_tasting.utils.check_scalar(variant, "variant", typ=str | None)
-        aggr: tea_tasting.data.AggregatesByVariant
+        aggrs_by_variant: tea_tasting.data.AggregatesByVariant
         if tea_tasting.data._is_aggregates_mapping(data):
-            aggr = data
+            aggrs_by_variant = data
+        elif variant is None:
+            raise ValueError("The variant parameter is required but was not provided.")
         else:
-            if variant is None:
-                raise ValueError(
-                    "The variant parameter is required but was not provided.",
-                )
-            aggr = tea_tasting.data.read_aggregates(
+            aggrs_by_variant = tea_tasting.data.read_aggregates(
                 data,
-                aggr_cols=self.aggr_cols,
+                aggr_specs=tea_tasting.aggr.AggrSpecs(self.aggr_spec),
                 variant=variant,
             )
+        key = self.aggr_spec.all_cols
         return self.analyze_aggregates(
-            control=aggr[control],
-            treatment=aggr[treatment],
+            control=aggrs_by_variant[control][key],
+            treatment=aggrs_by_variant[treatment][key],
         )
 
     @abc.abstractmethod
     def analyze_aggregates(
         self,
-        control: tea_tasting.aggr.Aggregates,
-        treatment: tea_tasting.aggr.Aggregates,
+        control: tea_tasting.aggr.Aggregate,
+        treatment: tea_tasting.aggr.Aggregate,
     ) -> MetricResultT:
         """Analyze a metric in an experiment using aggregated statistics.
 
@@ -192,7 +185,7 @@ class MetricBaseAggregated(MetricBase[MetricResultT], _HasAggrCols):
         """
 
 
-class PowerBaseAggregated(PowerBase[MetricPowerResultsT], _HasAggrCols):
+class PowerBaseAggregated(PowerBase[MetricPowerResultsT], _HasAggrSpec):
     """Base class for the analysis of power using aggregated statistics."""
     def solve_power(
         self,
@@ -217,14 +210,17 @@ class PowerBaseAggregated(PowerBase[MetricPowerResultsT], _HasAggrCols):
         if not isinstance(data, tea_tasting.aggr.Aggregates):
             data = tea_tasting.data.read_aggregates(
                 data,
-                aggr_cols=self.aggr_cols,
+                aggr_specs=tea_tasting.aggr.AggrSpecs(self.aggr_spec),
             )
-        return self.solve_power_from_aggregates(data=data, parameter=parameter)
+        return self.solve_power_from_aggregates(
+            data=data[self.aggr_spec.all_cols],
+            parameter=parameter,
+        )
 
     @abc.abstractmethod
     def solve_power_from_aggregates(
         self,
-        data: tea_tasting.aggr.Aggregates,
+        data: tea_tasting.aggr.Aggregate,
         parameter: Literal[
             "power", "effect_size", "rel_effect_size", "n_obs"] = "rel_effect_size",
     ) -> MetricPowerResultsT:
@@ -318,6 +314,12 @@ class MetricBaseGranular(MetricBase[MetricResultT], _HasCols):
         Returns:
             Analysis result.
         """
+
+
+def _result_to_dict(result: MetricResult) -> dict[str, object]:
+    if isinstance(result, Mapping):
+        return dict(result.items())
+    return dict(result._asdict().items())
 
 
 def _handle_nan_policy(

@@ -227,18 +227,15 @@ class Proportion(MetricBaseAggregated[ProportionResult]):  # noqa: D101
 
 
     @property
-    def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
+    def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
         """Columns to be aggregated for a metric analysis."""
-        return tea_tasting.aggr.AggrCols(
-            has_count=True,
-            mean_cols=(self.column,),
-        )
+        return tea_tasting.aggr.AggrSpec(mean_cols=(self.column,))
 
 
     def analyze_aggregates(
         self,
-        control: tea_tasting.aggr.Aggregates,
-        treatment: tea_tasting.aggr.Aggregates,
+        control: tea_tasting.aggr.Aggregate,
+        treatment: tea_tasting.aggr.Aggregate,
     ) -> ProportionResult:
         """Analyze a metric in an experiment using aggregated statistics.
 
@@ -253,8 +250,8 @@ class Proportion(MetricBaseAggregated[ProportionResult]):  # noqa: D101
         treatment = treatment.with_zero_div()
         p_contr = control.mean(self.column)
         p_treat = treatment.mean(self.column)
-        n_contr = control.count()
-        n_treat = treatment.count()
+        n_contr = control.count
+        n_treat = treatment.count
 
         method = self.method
         if method == "auto":
@@ -423,7 +420,7 @@ class SampleRatioResult(NamedTuple):
 class SampleRatio(MetricBaseAggregated[SampleRatioResult]):  # noqa: D101
     def __init__(
         self,
-        ratio: float | int | dict[Hashable, float | int] = 1,
+        ratio: float | dict[Hashable, float | int] = 1,
         *,
         method: Literal["auto", "binom", "norm"] = "auto",
         correction: bool | None = None,
@@ -490,9 +487,9 @@ class SampleRatio(MetricBaseAggregated[SampleRatioResult]):  # noqa: D101
 
 
     @property
-    def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
+    def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
         """Columns to be aggregated for a metric analysis."""
-        return tea_tasting.aggr.AggrCols(has_count=True)
+        return tea_tasting.aggr.AggrSpec(all_cols=())
 
 
     def analyze(
@@ -514,22 +511,23 @@ class SampleRatio(MetricBaseAggregated[SampleRatioResult]):  # noqa: D101
             Analysis result.
         """
         tea_tasting.utils.check_scalar(variant, "variant", typ=str | None)
-        aggr: tea_tasting.data.AggregatesByVariant
+        aggrs_by_variant: tea_tasting.data.AggregatesByVariant
         if tea_tasting.data._is_aggregates_mapping(data):
-            aggr = data
+            aggrs_by_variant = data
         else:
             if variant is None:
                 raise ValueError(
                     "The variant parameter is required but was not provided.",
                 )
-            aggr = tea_tasting.data.read_aggregates(
+            aggrs_by_variant = tea_tasting.data.read_aggregates(
                 data,
-                aggr_cols=self.aggr_cols,
+                aggr_specs=tea_tasting.aggr.AggrSpecs(self.aggr_spec),
                 variant=variant,
             )
 
-        k = aggr[treatment].count()
-        n = k + aggr[control].count()
+        key = self.aggr_spec.all_cols
+        k = aggrs_by_variant[treatment][key].count
+        n = k + aggrs_by_variant[control][key].count
 
         r = (
             self.ratio
@@ -559,8 +557,8 @@ class SampleRatio(MetricBaseAggregated[SampleRatioResult]):  # noqa: D101
 
     def analyze_aggregates(
         self,
-        control: tea_tasting.aggr.Aggregates,
-        treatment: tea_tasting.aggr.Aggregates,
+        control: tea_tasting.aggr.Aggregate,
+        treatment: tea_tasting.aggr.Aggregate,
     ) -> SampleRatioResult:
         """Stub method for compatibility with the base class."""
         raise NotImplementedError

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, overload
 import narwhals as nw
 import narwhals.typing
 
+import tea_tasting.aggr
 from tea_tasting.backends.base import (
     _COUNT,
     _COV,
@@ -25,14 +26,15 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
-    import tea_tasting.aggr  # noqa: TC004
-
     type CovarianceSupport = Literal["full", "ungrouped_only", "none", "auto"]
 
 
-_CENTERED_PRODUCT = "__centered_product__{}__{}__"
-_COV_COUNT = "__cov_count__{}__{}__"
-_COV_SUM = "__cov_sum__{}__{}__"
+_CENTERED_PRODUCT = "__centered_product__{}__{}__{}__"
+_VALID = "__valid__{}__"
+_VALUE = "__value__{}__{}__"
+_FLOAT = "__float__{}__"
+_COV_COUNT = "__cov_count__{}__{}__{}__"
+_COV_SUM = "__cov_sum__{}__{}__{}__"
 
 
 IMPLEMENTATION_COV: dict[nw.Implementation, CovarianceSupport] = {
@@ -80,6 +82,22 @@ class NarwhalsFrame(BaseTable):  # noqa: D101
             )
         )
 
+    def drop_nulls(self, *cols: str) -> NarwhalsFrame:
+        """Return a lazy frame with nulls removed from the selected columns.
+
+        Args:
+            *cols: Columns that must be non-null. If empty, keep all rows.
+
+        Returns:
+            Filtered frame adapter with the same covariance support.
+        """
+        if not cols:
+            return self
+        return NarwhalsFrame(
+            self._frame.filter(*(~nw.col(col).is_null() for col in cols)),
+            cov=self.cov,
+        )
+
     def select(self, *cols: str) -> pa.Table:
         """Select columns and return data as a PyArrow Table.
 
@@ -90,7 +108,7 @@ class NarwhalsFrame(BaseTable):  # noqa: D101
             Selected data.
         """
         frame = self._frame.select(*cols) if len(cols) > 0 else self._frame
-        return frame.collect().to_arrow()
+        return nw.maybe_reset_index(frame.collect()).to_arrow()
 
     def select_col_unique(self, col: str) -> list[Hashable]:
         """Select unique column values.
@@ -101,7 +119,7 @@ class NarwhalsFrame(BaseTable):  # noqa: D101
         Returns:
             Unique column values.
         """
-        return self._frame.unique(col).collect().get_column(col).to_list()
+        return self._frame.select(col).unique().collect().get_column(col).to_list()
 
     def group_by(self, by: str) -> NarwhalsFrameGroupBy:
         """Group table by a column.
@@ -116,17 +134,17 @@ class NarwhalsFrame(BaseTable):  # noqa: D101
 
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> tea_tasting.aggr.Aggregates:
         """Aggregate table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics.
         """
-        return _aggregate(self, aggr_cols)
+        return _aggregate(self, aggr_specs)
 
 
 class NarwhalsFrameGroupBy(BaseTableGroupBy):  # noqa: D101
@@ -146,23 +164,23 @@ class NarwhalsFrameGroupBy(BaseTableGroupBy):  # noqa: D101
 
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
         """Aggregate grouped table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics by group value.
         """
-        return _aggregate(self.narwhals_frame, aggr_cols, self.by)
+        return _aggregate(self.narwhals_frame, aggr_specs, self.by)
 
 
 @overload
 def _aggregate(
     narwhals_frame: NarwhalsFrame,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: None = None,
 ) -> tea_tasting.aggr.Aggregates:
     ...
@@ -170,106 +188,163 @@ def _aggregate(
 @overload
 def _aggregate(
     narwhals_frame: NarwhalsFrame,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     ...
 
 def _aggregate(
     narwhals_frame: NarwhalsFrame,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str | None = None,
 ) -> tea_tasting.aggr.Aggregates | dict[Hashable, tea_tasting.aggr.Aggregates]:
     frame = narwhals_frame._frame
     has_cov = narwhals_frame.cov == "full" or (
         narwhals_frame.cov == "ungrouped_only" and group_col is None
     )
-    if not has_cov and len(aggr_cols.cov_cols) > 0:
-        frame = _add_centered_product_cols(frame, aggr_cols, group_col)
+    frame = _add_value_cols(frame, aggr_specs)
+    if not has_cov and any(spec.cov_cols for spec in aggr_specs.values()):
+        frame = _add_centered_product_cols(frame, aggr_specs, group_col)
 
-    exprs = _aggr_exprs(aggr_cols, has_cov=has_cov)
+    exprs = _aggr_exprs(aggr_specs, has_cov=has_cov)
     frame = (
         frame.select(*exprs)
         if group_col is None
         else frame.group_by(group_col).agg(*exprs)
     )
-    if not has_cov and len(aggr_cols.cov_cols) > 0:
-        frame = _add_fallback_cov(frame, aggr_cols.cov_cols)
+    if not has_cov and any(spec.cov_cols for spec in aggr_specs.values()):
+        frame = _add_fallback_cov(frame, aggr_specs)
 
     rows = frame.collect().to_arrow().to_pylist()
-    return _get_aggregates(rows, aggr_cols, group_col)
+    return _get_aggregates(rows, aggr_specs, group_col)
+
+
+def _add_value_cols(
+    frame: nw.LazyFrame,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+) -> nw.LazyFrame:
+    exprs = []
+    for index, spec in enumerate(aggr_specs.values()):
+        condition = _condition(spec)
+        if condition is not None:
+            exprs.append(
+                nw.when(condition)
+                    .then(nw.lit(value=1))
+                    .otherwise(nw.lit(value=0))
+                    .alias(_VALID.format(index)),
+            )
+        exprs.extend(
+            _if_valid(condition, nw.col(col).cast(nw.Float64)).alias(
+                _VALUE.format(index, col) if spec.all_cols else _FLOAT.format(col),
+            )
+            for col in sorted({
+                *spec.mean_cols,
+                *spec.var_cols,
+                *(col for pair in spec.cov_cols for col in pair),
+            })
+        )
+    return frame.with_columns(*exprs) if exprs else frame
 
 
 def _add_centered_product_cols(
     frame: nw.LazyFrame,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str | None,
 ) -> nw.LazyFrame:
-    keep_cols = set(aggr_cols.mean_cols) | set(aggr_cols.var_cols)
-    if group_col is not None:
-        keep_cols.add(group_col)
-
-    exprs: list[nw.Expr] = [nw.col(col) for col in keep_cols]
-    for left, right in aggr_cols.cov_cols:
-        valid = ~nw.col(left).is_null() & ~nw.col(right).is_null()
-        centered_cols: list[nw.Expr] = []
-        for col in (left, right):
-            valid_col = nw.when(valid).then(nw.col(col).cast(nw.Float64))
-            mean = valid_col.mean()
-            if group_col is not None:
-                mean = mean.over(group_col)
-            centered_cols.append(valid_col - mean)
-        exprs.append(
-            (centered_cols[0] * centered_cols[1]).alias(
-                _CENTERED_PRODUCT.format(left, right),
-            ),
-        )
-    return frame.select(*exprs)
+    exprs: list[nw.Expr] = []
+    for index, spec in enumerate(aggr_specs.values()):
+        for left, right in spec.cov_cols:
+            centered_cols: list[nw.Expr] = []
+            for col in (left, right):
+                valid_col = _value(index, spec, col)
+                mean = valid_col.mean()
+                if group_col is not None:
+                    mean = mean.over(group_col)
+                centered_cols.append(valid_col - mean)
+            exprs.append(
+                (centered_cols[0] * centered_cols[1]).alias(
+                    _CENTERED_PRODUCT.format(index, left, right),
+                ),
+            )
+    return frame.with_columns(*exprs)
 
 
 def _aggr_exprs(
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     *,
     has_cov: bool,
 ) -> list[nw.Expr]:
-    exprs = [nw.len().alias(_COUNT)] if aggr_cols.has_count else []
-    exprs.extend(
-        nw.col(col).mean().alias(_MEAN.format(col))
-        for col in aggr_cols.mean_cols
-    )
-    exprs.extend(
-        nw.col(col).var(ddof=1).alias(_VAR.format(col))
-        for col in aggr_cols.var_cols
-    )
-    if has_cov:
-        exprs.extend(
-            nw.cov(nw.col(left), nw.col(right), ddof=1).alias(_COV.format(left, right))
-            for left, right in aggr_cols.cov_cols
+    exprs = []
+    for index, spec in enumerate(aggr_specs.values()):
+        exprs.append(
+            (
+                nw.col(_VALID.format(index)).sum()
+                if spec.all_cols else nw.len()
+            ).alias(
+                _COUNT.format(index),
+            ),
         )
-    else:
-        for left, right in aggr_cols.cov_cols:
-            centered_product = nw.col(_CENTERED_PRODUCT.format(left, right))
-            exprs.extend((
-                centered_product.sum().alias(_COV_SUM.format(left, right)),
-                centered_product.count().alias(_COV_COUNT.format(left, right)),
-            ))
+        exprs.extend(
+            _value(index, spec, col).mean().alias(_MEAN.format(index, col))
+            for col in spec.mean_cols
+        )
+        exprs.extend(
+            _value(index, spec, col).var(ddof=1).alias(_VAR.format(index, col))
+            for col in spec.var_cols
+        )
+        if has_cov:
+            exprs.extend(
+                nw.cov(
+                    _value(index, spec, left),
+                    _value(index, spec, right),
+                    ddof=1,
+                ).alias(_COV.format(index, left, right))
+                for left, right in spec.cov_cols
+            )
+        else:
+            for left, right in spec.cov_cols:
+                centered_product = nw.col(_CENTERED_PRODUCT.format(index, left, right))
+                exprs.extend((
+                    centered_product.sum().alias(_COV_SUM.format(index, left, right)),
+                    centered_product.count().alias(
+                        _COV_COUNT.format(index, left, right),
+                    ),
+                ))
     return exprs
 
 
 def _add_fallback_cov(
     frame: nw.LazyFrame,
-    cov_cols: tuple[tuple[str, str], ...],
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
 ) -> nw.LazyFrame:
     return frame.with_columns(*(
-        nw.when(nw.col(_COV_COUNT.format(left, right)) > 1)
+        nw.when(nw.col(_COV_COUNT.format(index, left, right)) > 1)
             .then(
-                nw.col(_COV_SUM.format(left, right)) /
-                (nw.col(_COV_COUNT.format(left, right)) - 1),
+                nw.col(_COV_SUM.format(index, left, right)) /
+                (nw.col(_COV_COUNT.format(index, left, right)) - 1),
             )
-            .alias(_COV.format(left, right))
-        for left, right in cov_cols
+            .alias(_COV.format(index, left, right))
+        for index, spec in enumerate(aggr_specs.values())
+        for left, right in spec.cov_cols
     )).drop(*(
-        name.format(left, right)
-        for left, right in cov_cols
+        name.format(index, left, right)
+        for index, spec in enumerate(aggr_specs.values())
+        for left, right in spec.cov_cols
         for name in (_COV_SUM, _COV_COUNT)
     ))
+
+
+def _value(index: int, spec: tea_tasting.aggr.AggrSpec, col: str) -> nw.Expr:
+    return nw.col(_VALUE.format(index, col) if spec.all_cols else _FLOAT.format(col))
+
+
+def _condition(aggr_spec: tea_tasting.aggr.AggrSpec) -> nw.Expr | None:
+    condition = None
+    for col in aggr_spec.all_cols:
+        predicate = ~nw.col(col).is_null()
+        condition = predicate if condition is None else condition & predicate
+    return condition
+
+
+def _if_valid(condition: nw.Expr | None, expr: nw.Expr) -> nw.Expr:
+    return expr if condition is None else nw.when(condition).then(expr)

@@ -11,7 +11,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.26.1"
 app = marimo.App()
 
 
@@ -40,7 +40,6 @@ def _(mo):
 
     First, let's prepare the data without any uplift and drop the `"variant"` column.
     """)
-    return
 
 
 @app.cell
@@ -61,7 +60,6 @@ def _(mo):
     mo.md(r"""
     To run A/A tests, first define the metrics for the experiment, then call the [`simulate`](https://tea-tasting.e10v.me/api/experiment/#tea_tasting.experiment.Experiment.simulate) method, providing the data and the number of simulations as arguments.
     """)
-    return
 
 
 @app.cell
@@ -96,7 +94,6 @@ def _(mo):
 
     For instance, we can now calculate the proportion of rejected null hypotheses, using various significance levels (`alpha`). In A/A tests, it estimates the type I error rate.
     """)
-    return
 
 
 @app.cell
@@ -123,7 +120,6 @@ def _(mo):
 
     To simulate experiments with treatment, define a treatment function that takes data in the form of a PyArrow Table and returns a PyArrow Table with the modified data:
     """)
-    return
 
 
 @app.cell
@@ -154,14 +150,12 @@ def _(mo):
 
     As an example, let's use the `make_users_data` function.
     """)
-    return
 
 
 @app.cell
 def _(experiment, null_rejected, tt):
     results_data_gen = experiment.simulate(tt.make_users_data, 100, rng=42)
     null_rejected(results_data_gen.to_polars())
-    return
 
 
 @app.cell(hide_code=True)
@@ -173,7 +167,6 @@ def _(mo):
 
     To track the progress of simulations with [`tqdm`](https://github.com/tqdm/tqdm) or [`marimo.status.progress_bar`](https://docs.marimo.io/api/status/#progress-bar), use the `progress` parameter.
     """)
-    return
 
 
 @app.cell
@@ -184,7 +177,6 @@ def _(data, experiment, mo):
         rng=42,
         progress=mo.status.progress_bar,
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -202,7 +194,6 @@ def _(mo):
 
     To speed up simulations and run them in parallel, use the `map_` parameter with an alternative mapping function.
     """)
-    return
 
 
 @app.cell
@@ -221,7 +212,6 @@ def _(data, experiment, mo, treat):
             map_=executor.map,
             progress=mo.status.progress_bar,
         )
-    return
 
 
 @app.cell(hide_code=True)
@@ -238,7 +228,6 @@ def _(mo):
     - [`joblib`](https://joblib.readthedocs.io/): provides process-based parallelism with serialization that can work better for interactive workflows.
     - Distributed engines such as [Dask](https://distributed.dask.org/en/stable/api.html#distributed.Client.map) or [Ray](https://docs.ray.io/en/latest/ray-core/api/doc/ray.util.ActorPool.map.html#ray.util.ActorPool.map): useful when simulations need to run across many workers or machines.
     """)
-    return
 
 
 @app.cell(hide_code=True)

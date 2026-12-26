@@ -10,7 +10,7 @@
 
 import marimo
 
-__generated_with = "0.23.11"
+__generated_with = "0.26.1"
 app = marimo.App()
 
 
@@ -27,7 +27,6 @@ def _(mo):
 
     In this example, tea-tasting calculates statistical power given the relative effect size and the number of observations:
     """)
-    return
 
 
 @app.cell
@@ -61,14 +60,12 @@ def _(mo):
 
     tea-tasting can analyze power for several values of the parameters `effect_size`, `rel_effect_size`, or `n_obs`. Example:
     """)
-    return
 
 
 @app.cell
 def _(data, tt):
     orders_per_user = tt.Mean("orders", alpha=0.1, power=0.7, n_obs=(10_000, 20_000))
     orders_per_user.solve_power(data, "rel_effect_size")
-    return
 
 
 @app.cell(hide_code=True)
@@ -76,7 +73,6 @@ def _(mo):
     mo.md(r"""
     You can analyze power for all metrics in the experiment. Example:
     """)
-    return
 
 
 @app.cell
@@ -96,7 +92,6 @@ def _(data, tt):
 
     power_result = experiment.solve_power(data)
     power_result
-    return
 
 
 @app.cell(hide_code=True)
@@ -106,7 +101,6 @@ def _(mo):
 
     The `solve_power` methods of a [metric](https://tea-tasting.e10v.me/api/metrics/mean/#tea_tasting.metrics.mean.Mean.solve_power) and of an [experiment](https://tea-tasting.e10v.me/api/experiment/#tea_tasting.experiment.Experiment.solve_power) return instances of [`MetricPowerResults`](https://tea-tasting.e10v.me/api/metrics/base/#tea_tasting.metrics.base.MetricPowerResults) and [`ExperimentPowerResult`](https://tea-tasting.e10v.me/api/experiment/#tea_tasting.experiment.ExperimentPowerResult), respectively. These result classes provide serialization methods similar to those of experiment results: `to_dicts`, `to_arrow`, `to_pandas`, `to_polars`, `to_pretty_dicts`, `to_string`, `to_markdown`, `to_html`. They are also rendered as HTML tables in IPython and Jupyter, and as a table in marimo notebooks.
     """)
-    return
 
 
 @app.cell(hide_code=True)

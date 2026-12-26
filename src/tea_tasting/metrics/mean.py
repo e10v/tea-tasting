@@ -92,9 +92,9 @@ class RatioOfMeans(  # noqa: D101
         equal_var: bool | None = None,
         use_t: bool | None = None,
         alpha: float | None = None,
-        ratio: float | int | None = None,
+        ratio: float | None = None,
         power: float | None = None,
-        effect_size: float | int | Sequence[float | int] | None = None,
+        effect_size: float | Sequence[float | int] | None = None,
         rel_effect_size: float | Sequence[float] | None = None,
         n_obs: int | Sequence[int] | None = None,
     ) -> None:
@@ -302,7 +302,7 @@ class RatioOfMeans(  # noqa: D101
 
 
     @property
-    def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
+    def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
         """Columns to be aggregated for a metric analysis."""
         cols = tuple(
             col for col in (
@@ -313,8 +313,7 @@ class RatioOfMeans(  # noqa: D101
             )
             if col is not None
         )
-        return tea_tasting.aggr.AggrCols(
-            has_count=True,
+        return tea_tasting.aggr.AggrSpec(
             mean_cols=cols,
             var_cols=cols,
             cov_cols=tuple(
@@ -328,8 +327,8 @@ class RatioOfMeans(  # noqa: D101
 
     def analyze_aggregates(
         self,
-        control: tea_tasting.aggr.Aggregates,
-        treatment: tea_tasting.aggr.Aggregates,
+        control: tea_tasting.aggr.Aggregate,
+        treatment: tea_tasting.aggr.Aggregate,
     ) -> MeanResult:
         """Analyze a metric in an experiment using aggregated statistics.
 
@@ -349,16 +348,16 @@ class RatioOfMeans(  # noqa: D101
         return self._analyze_stats(
             contr_mean=self._metric_mean(control, covariate_coef, covariate_mean),
             contr_var=self._metric_var(control, covariate_coef),
-            contr_count=control.count(),
+            contr_count=control.count,
             treat_mean=self._metric_mean(treatment, covariate_coef, covariate_mean),
             treat_var=self._metric_var(treatment, covariate_coef),
-            treat_count=treatment.count(),
+            treat_count=treatment.count,
         )
 
 
     def solve_power_from_aggregates(
         self,
-        data: tea_tasting.aggr.Aggregates,
+        data: tea_tasting.aggr.Aggregate,
         parameter: Literal[
             "power", "effect_size", "rel_effect_size", "n_obs"] = "rel_effect_size",
     ) -> MeanPowerResults:
@@ -380,7 +379,7 @@ class RatioOfMeans(  # noqa: D101
 
         power, effect_size, rel_effect_size, n_obs = self._validate_power_parameters(
             metric_mean=metric_mean,
-            sample_count=data.count(),
+            sample_count=data.count,
             parameter=parameter,
         )
 
@@ -465,25 +464,16 @@ class RatioOfMeans(  # noqa: D101
         return power, _to_seq(effect_size), _to_seq(rel_effect_size), _to_seq(n_obs)
 
 
-    def _covariate_coef(self, aggr: tea_tasting.aggr.Aggregates) -> float:
+    def _covariate_coef(self, aggr: tea_tasting.aggr.Aggregate) -> float:
         covariate_var = aggr.ratio_var(self.numer_covariate, self.denom_covariate)
         if covariate_var == 0:
             return 0
         return self._covariate_cov(aggr) / covariate_var
 
 
-    def _covariate_cov(self, aggr: tea_tasting.aggr.Aggregates) -> float:
-        return aggr.ratio_cov(
-            self.numer,
-            self.denom,
-            self.numer_covariate,
-            self.denom_covariate,
-        )
-
-
     def _metric_mean(
         self,
-        aggr: tea_tasting.aggr.Aggregates,
+        aggr: tea_tasting.aggr.Aggregate,
         covariate_coef: float,
         covariate_mean: float,
     ) -> float:
@@ -494,7 +484,7 @@ class RatioOfMeans(  # noqa: D101
 
     def _metric_var(
         self,
-        aggr: tea_tasting.aggr.Aggregates,
+        aggr: tea_tasting.aggr.Aggregate,
         covariate_coef: float,
     ) -> float:
         var = aggr.ratio_var(self.numer, self.denom)
@@ -504,6 +494,15 @@ class RatioOfMeans(  # noqa: D101
             var
             + covariate_coef * covariate_coef * covariate_var
             - 2 * covariate_coef * covariate_cov
+        )
+
+
+    def _covariate_cov(self, aggr: tea_tasting.aggr.Aggregate) -> float:
+        return aggr.ratio_cov(
+            self.numer,
+            self.denom,
+            self.numer_covariate,
+            self.denom_covariate,
         )
 
 
@@ -585,7 +584,7 @@ class RatioOfMeans(  # noqa: D101
             )
 
         if power is not None and effect_size is None and sample_count is not None:
-            def fn(x: float | int) -> float:
+            def fn(x: float) -> float:
                 return power - self._power_from_stats(
                     sample_var=sample_var,
                     sample_count=sample_count,
@@ -599,7 +598,7 @@ class RatioOfMeans(  # noqa: D101
             lower_bound, upper_bound = sorted((0, other_bound))
 
         if power is not None and effect_size is not None and sample_count is None:
-            def fn(x: float | int) -> float:
+            def fn(x: float) -> float:
                 return power - self._power_from_stats(
                     sample_var=sample_var,
                     sample_count=x,
@@ -614,7 +613,7 @@ class RatioOfMeans(  # noqa: D101
     def _power_from_stats(
         self,
         sample_var: float,
-        sample_count: int | float,
+        sample_count: float,
         effect_size: float,
     ) -> float:
         null_distr, alt_distr, _ = self._distr_and_scale(
@@ -639,9 +638,9 @@ class RatioOfMeans(  # noqa: D101
     def _distr_and_scale(
         self,
         contr_var: float,
-        contr_count: int | float,
+        contr_count: float,
         treat_var: float,
-        treat_count: int | float,
+        treat_count: float,
         effect_size: None = None,
     ) -> tuple[scipy.stats.rv_frozen, None, float]:
         ...
@@ -650,9 +649,9 @@ class RatioOfMeans(  # noqa: D101
     def _distr_and_scale(
         self,
         contr_var: float,
-        contr_count: int | float,
+        contr_count: float,
         treat_var: float,
-        treat_count: int | float,
+        treat_count: float,
         effect_size: float,
     ) -> tuple[scipy.stats.rv_frozen, scipy.stats.rv_frozen, float]:
         ...
@@ -660,9 +659,9 @@ class RatioOfMeans(  # noqa: D101
     def _distr_and_scale(
         self,
         contr_var: float,
-        contr_count: int | float,
+        contr_count: float,
         treat_var: float,
-        treat_count: int | float,
+        treat_count: float,
         effect_size: float | None = None,
     ) -> tuple[scipy.stats.rv_frozen, scipy.stats.rv_frozen | None, float]:
         if self.equal_var:
@@ -694,30 +693,6 @@ class RatioOfMeans(  # noqa: D101
         return null_distr, alt_distr, scale
 
 
-def _find_boundary(
-    fn: Callable[[float | int], float],
-    init: float | int,
-    mult: float | int = 10,
-) -> float:
-    b = init
-    i = 0
-    while fn(b) > 0:
-        b *= mult
-        i += 1
-        if i == MAX_ITER:
-            raise RuntimeError(
-                "Cannot find parameter boundaries. "
-                "Maximum number of iterations is reached.",
-            )
-    return b
-
-
-def _to_seq[N: float | int | None](x: N | Sequence[N]) -> Sequence[N]:
-    if isinstance(x, Sequence):
-        return x  # ty:ignore[invalid-return-type]
-    return (x,)
-
-
 class Mean(RatioOfMeans):  # noqa: D101
     def __init__(  # noqa: PLR0913
         self,
@@ -729,9 +704,9 @@ class Mean(RatioOfMeans):  # noqa: D101
         equal_var: bool | None = None,
         use_t: bool | None = None,
         alpha: float | None = None,
-        ratio: float | int | None = None,
+        ratio: float | None = None,
         power: float | None = None,
-        effect_size: float | int | Sequence[float | int] | None = None,
+        effect_size: float | Sequence[float | int] | None = None,
         rel_effect_size: float | Sequence[float] | None = None,
         n_obs: int | Sequence[int] | None = None,
     ) -> None:
@@ -870,3 +845,27 @@ class Mean(RatioOfMeans):  # noqa: D101
         )
         self.column = column
         self.covariate = covariate
+
+
+def _find_boundary(
+    fn: Callable[[float | int], float],
+    init: float,
+    mult: float = 10,
+) -> float:
+    b = init
+    i = 0
+    while fn(b) > 0:
+        b *= mult
+        i += 1
+        if i == MAX_ITER:
+            raise RuntimeError(
+                "Cannot find parameter boundaries. "
+                "Maximum number of iterations is reached.",
+            )
+    return b
+
+
+def _to_seq[N: float | int | None](x: N | Sequence[N]) -> Sequence[N]:
+    if isinstance(x, Sequence):
+        return x
+    return (x,)

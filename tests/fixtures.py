@@ -37,7 +37,7 @@ def data_duckdb(data_arrow: pa.Table) -> duckdb.DuckDBPyRelation:
 
 @pytest.fixture
 def data_polars(data_arrow: pa.Table) -> pl.DataFrame:
-    return pl.from_arrow(data_arrow)  # ty:ignore[invalid-return-type]
+    return pl.from_arrow(data_arrow)  # ty:ignore[invalid-explicit-return]
 
 
 @pytest.fixture

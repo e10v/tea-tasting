@@ -15,14 +15,27 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
 
-_COUNT = "__count__"
-_MEAN = "__mean__{}__"
-_VAR = "__var__{}__"
-_COV = "__cov__{}__{}__"
+_COUNT = "__count__{}__"
+_MEAN = "__mean__{}__{}__"
+_VAR = "__var__{}__{}__"
+_COV = "__cov__{}__{}__{}__"
 
 
 class BaseTable(abc.ABC):
     """Base class for data backend table adapters."""
+
+    @abc.abstractmethod
+    def drop_nulls(self, *cols: str) -> BaseTable:
+        """Return a table containing rows where every selected column is non-null.
+
+        Filtering is lazy and does not fetch data.
+
+        Args:
+            *cols: Columns that must be non-null. If empty, keep all rows.
+
+        Returns:
+            Filtered table adapter.
+        """
 
     @abc.abstractmethod
     def select(self, *cols: str) -> pa.Table:
@@ -60,12 +73,12 @@ class BaseTable(abc.ABC):
     @abc.abstractmethod
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> tea_tasting.aggr.Aggregates:
         """Aggregate table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics.
@@ -78,12 +91,12 @@ class BaseTableGroupBy(abc.ABC):
     @abc.abstractmethod
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
         """Aggregate grouped table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics by group value.
@@ -93,7 +106,7 @@ class BaseTableGroupBy(abc.ABC):
 @overload
 def _get_aggregates(
     data: Sequence[Mapping[str, object]],
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: None = None,
 ) -> tea_tasting.aggr.Aggregates:
     ...
@@ -101,23 +114,47 @@ def _get_aggregates(
 @overload
 def _get_aggregates(
     data: Sequence[Mapping[str, object]],
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     ...
 
 def _get_aggregates(
     data: Sequence[Mapping[str, object]],
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str | None = None,
 ) -> tea_tasting.aggr.Aggregates | dict[Hashable, tea_tasting.aggr.Aggregates]:
     if group_col is None:
-        return _get_row_aggregates(_ResultRow(data[0]), aggr_cols)
+        return _get_row_aggregates(_ResultRow(data[0]), aggr_specs)
 
     return {
-        row[group_col]: _get_row_aggregates(row, aggr_cols)
+        row[group_col]: _get_row_aggregates(row, aggr_specs)
         for row in (_ResultRow(row_data) for row_data in data)
     }
+
+
+def _get_row_aggregates(
+    data: _ResultRow,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+) -> tea_tasting.aggr.Aggregates:
+    return tea_tasting.aggr.Aggregates({
+        key: tea_tasting.aggr.Aggregate(
+            count=int(data[_COUNT.format(index)]),  # ty:ignore[invalid-argument-type]
+            means={
+                col: _float(data[_MEAN.format(index, col)])
+                for col in aggr_spec.mean_cols
+            },
+            vars={
+                col: _float(data[_VAR.format(index, col)])
+                for col in aggr_spec.var_cols
+            },
+            covs={
+                cols: _float(data[_COV.format(index, *cols)])
+                for cols in aggr_spec.cov_cols
+            },
+        )
+        for index, (key, aggr_spec) in enumerate(aggr_specs.items())
+    })
 
 
 class _ResultRow:
@@ -144,18 +181,6 @@ def _casefold_keys(data: Mapping[str, object]) -> dict[str, str | None]:
         else:
             casefold_keys[casefold_key] = key
     return casefold_keys
-
-
-def _get_row_aggregates(
-    data: _ResultRow,
-    aggr_cols: tea_tasting.aggr.AggrCols,
-) -> tea_tasting.aggr.Aggregates:
-    return tea_tasting.aggr.Aggregates(
-        count_=int(data[_COUNT]) if aggr_cols.has_count else None,  # ty:ignore[invalid-argument-type]
-        mean_={col: _float(data[_MEAN.format(col)]) for col in aggr_cols.mean_cols},
-        var_={col: _float(data[_VAR.format(col)]) for col in aggr_cols.var_cols},
-        cov_={cols: _float(data[_COV.format(*cols)]) for cols in aggr_cols.cov_cols},
-    )
 
 
 def _float(value: object) -> float:

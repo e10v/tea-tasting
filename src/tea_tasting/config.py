@@ -131,7 +131,7 @@ def set_config(
     n_resamples: int | None = None,
     nan_policy: Literal["propagate", "omit", "raise"] | None = None,
     power: float | None = None,
-    ratio: float | int | None = None,
+    ratio: float | None = None,
     use_t: bool | None = None,
     **kwargs: object,
 ) -> None:
@@ -199,7 +199,7 @@ def config_context(
     n_resamples: int | None = None,
     nan_policy: Literal["propagate", "omit", "raise"] | None = None,
     power: float | None = None,
-    ratio: float | int | None = None,
+    ratio: float | None = None,
     use_t: bool | None = None,
     **kwargs: object,
 ) -> Generator[object]:
