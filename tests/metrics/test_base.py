@@ -20,43 +20,58 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def aggr_cols() -> tea_tasting.aggr.AggrCols:
-    return tea_tasting.aggr.AggrCols(
-        has_count=True,
+def data_arrow() -> pa.Table:
+    return tea_tasting.datasets.make_users_data(n_users=100, rng=42)
+
+@pytest.fixture
+def aggr_spec() -> tea_tasting.aggr.AggrSpec:
+    return tea_tasting.aggr.AggrSpec(
         mean_cols=("sessions", "orders"),
         var_cols=("orders", "revenue"),
         cov_cols=(("sessions", "revenue"),),
     )
 
 @pytest.fixture
-def correct_aggrs(
+def cols() -> tuple[str, ...]:
+    return ("sessions", "orders", "revenue")
+
+@pytest.fixture
+def correct_aggrs_by_variant(
     data_arrow: pa.Table,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     return tea_tasting.data.read_aggregates(
         data_arrow,
-        aggr_cols=aggr_cols,
+        aggr_specs=tea_tasting.aggr.AggrSpecs(aggr_spec),
         variant="variant",
     )
 
 @pytest.fixture
-def correct_aggr(
+def correct_aggr_by_variant(
+    correct_aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggr_spec: tea_tasting.aggr.AggrSpec,
+) -> dict[Hashable, tea_tasting.aggr.Aggregate]:
+    return {
+        variant: aggrs[aggr_spec.all_cols]
+        for variant, aggrs in correct_aggrs_by_variant.items()
+    }
+
+@pytest.fixture
+def correct_aggrs(
     data_arrow: pa.Table,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
 ) -> tea_tasting.aggr.Aggregates:
     return tea_tasting.data.read_aggregates(
         data_arrow,
-        aggr_cols=aggr_cols,
+        aggr_specs=tea_tasting.aggr.AggrSpecs(aggr_spec),
     )
 
 @pytest.fixture
-def cols() -> tuple[str, ...]:
-    return ("sessions", "orders", "revenue")
-
-
-@pytest.fixture
-def data_arrow() -> pa.Table:
-    return tea_tasting.datasets.make_users_data(n_users=100, rng=42)
+def correct_aggr(
+    correct_aggrs: tea_tasting.aggr.Aggregates,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
+) -> tea_tasting.aggr.Aggregate:
+    return correct_aggrs[aggr_spec.all_cols]
 
 @pytest.fixture
 def correct_gran(
@@ -72,17 +87,17 @@ def correct_gran(
 
 @pytest.fixture
 def aggr_metric(
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
 ) -> tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]]:
     class AggrMetric(tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]]):
         @property
-        def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
-            return aggr_cols
+        def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+            return aggr_spec
 
         def analyze_aggregates(
             self,
-            control: tea_tasting.aggr.Aggregates,  # noqa: ARG002
-            treatment: tea_tasting.aggr.Aggregates,  # noqa: ARG002
+            control: tea_tasting.aggr.Aggregate,  # noqa: ARG002
+            treatment: tea_tasting.aggr.Aggregate,  # noqa: ARG002
         ) -> dict[str, object]:
             return {}
 
@@ -90,7 +105,7 @@ def aggr_metric(
 
 @pytest.fixture
 def aggr_power(
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
 ) -> tea_tasting.metrics.base.PowerBaseAggregated[
     tea_tasting.metrics.base.MetricPowerResults[dict[str, object]]
 ]:
@@ -100,12 +115,12 @@ def aggr_power(
         ],
     ):
         @property
-        def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
-            return aggr_cols
+        def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+            return aggr_spec
 
         def solve_power_from_aggregates(
             self,
-            data: tea_tasting.aggr.Aggregates,  # noqa: ARG002
+            data: tea_tasting.aggr.Aggregate,  # noqa: ARG002
             parameter: Literal[  # noqa: ARG002
                 "power",
                 "effect_size",
@@ -133,16 +148,6 @@ def gran_metric(
             return {}
 
     return GranMetric()
-
-
-def _compare_aggrs(
-    left: tea_tasting.aggr.Aggregates,
-    right: tea_tasting.aggr.Aggregates,
-) -> None:
-    assert left.count_ == right.count_
-    assert left.mean_ == pytest.approx(right.mean_)
-    assert left.var_ == pytest.approx(right.var_)
-    assert left.cov_ == pytest.approx(right.cov_)
 
 
 def test_metric_power_results_to_dicts() -> None:
@@ -178,31 +183,53 @@ def test_metric_power_results_to_dicts() -> None:
 def test_metric_base_aggregated_analyze_frame(
     aggr_metric: tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]],
     data_arrow: pa.Table,
-    correct_aggrs: dict[Hashable, tea_tasting.aggr.Aggregates],
+    correct_aggr_by_variant: dict[Hashable, tea_tasting.aggr.Aggregate],
 ) -> None:
     aggr_metric.analyze_aggregates = unittest.mock.MagicMock()
     aggr_metric.analyze(data_arrow, control=0, treatment=1, variant="variant")
     aggr_metric.analyze_aggregates.assert_called_once()
     kwargs = aggr_metric.analyze_aggregates.call_args.kwargs
-    _compare_aggrs(kwargs["control"], correct_aggrs[0])
-    _compare_aggrs(kwargs["treatment"], correct_aggrs[1])
+    _compare_aggrs(kwargs["control"], correct_aggr_by_variant[0])
+    _compare_aggrs(kwargs["treatment"], correct_aggr_by_variant[1])
 
 def test_metric_base_aggregated_analyze_aggr_mapping(
     aggr_metric: tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]],
-    correct_aggrs: dict[Hashable, tea_tasting.aggr.Aggregates],
+    correct_aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+    correct_aggr_by_variant: dict[Hashable, tea_tasting.aggr.Aggregate],
 ) -> None:
     aggr_metric.analyze_aggregates = unittest.mock.MagicMock()
-    aggr_metric.analyze(MappingProxyType(correct_aggrs), control=0, treatment=1)
+    aggr_metric.analyze(
+        MappingProxyType(correct_aggrs_by_variant), control=0, treatment=1,
+    )
     aggr_metric.analyze_aggregates.assert_called_once()
     kwargs = aggr_metric.analyze_aggregates.call_args.kwargs
-    _compare_aggrs(kwargs["control"], correct_aggrs[0])
-    _compare_aggrs(kwargs["treatment"], correct_aggrs[1])
+    _compare_aggrs(kwargs["control"], correct_aggr_by_variant[0])
+    _compare_aggrs(kwargs["treatment"], correct_aggr_by_variant[1])
+
+def test_metric_base_aggregated_requires_variant(
+    data_arrow: pa.Table,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
+) -> None:
+    class AggrMetric(tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]]):
+        @property
+        def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+            return aggr_spec
+
+        def analyze_aggregates(
+            self,
+            control: tea_tasting.aggr.Aggregate,  # noqa: ARG002
+            treatment: tea_tasting.aggr.Aggregate,  # noqa: ARG002
+        ) -> dict[str, object]:
+            return {}
+
+    with pytest.raises(ValueError, match="variant"):
+        AggrMetric().analyze(data_arrow, control=0, treatment=1)
 
 
 def test_power_base_aggregated_analyze_frame(
     aggr_power: tea_tasting.metrics.base.PowerBaseAggregated[Any],
     data_arrow: pa.Table,
-    correct_aggr: tea_tasting.aggr.Aggregates,
+    correct_aggr: tea_tasting.aggr.Aggregate,
 ) -> None:
     aggr_power.solve_power_from_aggregates = unittest.mock.MagicMock()
     aggr_power.solve_power(data_arrow, "effect_size")
@@ -213,34 +240,15 @@ def test_power_base_aggregated_analyze_frame(
 
 def test_power_base_aggregated_analyze_aggr(
     aggr_power: tea_tasting.metrics.base.PowerBaseAggregated[Any],
-    correct_aggr: tea_tasting.aggr.Aggregates,
+    correct_aggrs: tea_tasting.aggr.Aggregates,
+    correct_aggr: tea_tasting.aggr.Aggregate,
 ) -> None:
     aggr_power.solve_power_from_aggregates = unittest.mock.MagicMock()
-    aggr_power.solve_power(correct_aggr, "rel_effect_size")
+    aggr_power.solve_power(correct_aggrs, "rel_effect_size")
     aggr_power.solve_power_from_aggregates.assert_called_once()
     kwargs = aggr_power.solve_power_from_aggregates.call_args.kwargs
     _compare_aggrs(kwargs["data"], correct_aggr)
     assert kwargs["parameter"] == "rel_effect_size"
-
-
-def test_metric_base_aggregated_requires_variant(
-    data_arrow: pa.Table,
-    aggr_cols: tea_tasting.aggr.AggrCols,
-) -> None:
-    class AggrMetric(tea_tasting.metrics.base.MetricBaseAggregated[dict[str, object]]):
-        @property
-        def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
-            return aggr_cols
-
-        def analyze_aggregates(
-            self,
-            control: tea_tasting.aggr.Aggregates,  # noqa: ARG002
-            treatment: tea_tasting.aggr.Aggregates,  # noqa: ARG002
-        ) -> dict[str, object]:
-            return {}
-
-    with pytest.raises(ValueError, match="variant"):
-        AggrMetric().analyze(data_arrow, control=0, treatment=1)
 
 
 def test_metric_base_granular_frame(
@@ -266,10 +274,19 @@ def test_metric_base_granular_mapping(
     assert kwargs["control"].equals(correct_gran[0])
     assert kwargs["treatment"].equals(correct_gran[1])
 
-
 def test_metric_base_granular_requires_variant(
     gran_metric: tea_tasting.metrics.base.MetricBaseGranular[dict[str, object]],
     data_arrow: pa.Table,
 ) -> None:
     with pytest.raises(ValueError, match="variant"):
         gran_metric.analyze(data_arrow, control=0, treatment=1)
+
+
+def _compare_aggrs(
+    left: tea_tasting.aggr.Aggregate,
+    right: tea_tasting.aggr.Aggregate,
+) -> None:
+    assert left.count == right.count
+    assert left.means == pytest.approx(right.means)
+    assert left.vars == pytest.approx(right.vars)
+    assert left.covs == pytest.approx(right.covs)

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import datetime
-from typing import TYPE_CHECKING, Any
+import datetime as dt
+from typing import TYPE_CHECKING, Any, Self
 
 import pyarrow as pa
 
@@ -43,10 +43,10 @@ _FETCH_ARROW_NAMES = ("to_arrow_table", "fetch_arrow_table")
 _PYTHON_TYPES: dict[type[Any], pa.DataType] = {
     bool: pa.bool_(),
     bytes: pa.binary(),
-    datetime.date: pa.date32(),
-    datetime.datetime: pa.timestamp("us"),
-    datetime.time: pa.time64("us"),
-    datetime.timedelta: pa.duration("us"),
+    dt.date: pa.date32(),
+    dt.datetime: pa.timestamp("us"),
+    dt.time: pa.time64("us"),
+    dt.timedelta: pa.duration("us"),
     float: pa.float64(),
     int: pa.int64(),
     str: pa.string(),
@@ -209,7 +209,7 @@ class Executor:
             self.cursor = connection  # ty:ignore[invalid-assignment]
             self.can_close_cursor = False
 
-    def __enter__(self) -> Executor:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, overload
 
 import sqlglot
 
+import tea_tasting.aggr
 import tea_tasting.backends._executor
 from tea_tasting.backends.base import (
     _COUNT,
@@ -21,11 +22,9 @@ import tea_tasting.utils
 
 if TYPE_CHECKING:
     from collections.abc import Hashable
+    from typing import Literal
 
     import pyarrow as pa
-
-    import tea_tasting.aggr  # noqa: TC004
-
 
     type Dialect = Literal[
         "athena",
@@ -137,8 +136,8 @@ _DIALECTS = frozenset(
 ) | {"singlestore"}
 
 _SUBQUERY = "__subquery__"
-_CENTERED_SQUARE = "__centered_square__{}__"
-_CENTERED_PRODUCT = "__centered_product__{}__{}__"
+_CENTERED_SQUARE = "__centered_square__{}__{}__"
+_CENTERED_PRODUCT = "__centered_product__{}__{}__{}__"
 
 
 class SQLQuery(BaseTable):  # noqa: D101
@@ -186,8 +185,31 @@ class SQLQuery(BaseTable):  # noqa: D101
         self.cov = DIALECT_COV.get(self.dialect, True) if cov is None else cov
         self.chunk_size = chunk_size
         self.query = (
-            sqlglot.parse_one(query, dialect=self.dialect)
+            sqlglot.parse_one(query, dialect=self.dialect).assert_is(sqlglot.exp.Query)
             if isinstance(query, str) else query.copy()
+        )
+
+    def drop_nulls(self, *cols: str) -> SQLQuery:
+        """Return a lazy query with nulls removed from the selected columns.
+
+        Args:
+            *cols: Columns that must be non-null. If empty, keep all rows.
+
+        Returns:
+            Filtered SQL query adapter with the same execution options.
+        """
+        if not cols:
+            return self
+        query = sqlglot.exp.select("*").from_(
+            self.query.copy().subquery(_SUBQUERY),
+        ).where(*(_col(col).is_(sqlglot.exp.Null()).not_() for col in cols))
+        return SQLQuery(
+            query,
+            self.connection,
+            dialect=self.dialect,  # ty: ignore[invalid-argument-type]
+            var=self.var,
+            cov=self.cov,
+            chunk_size=self.chunk_size,
         )
 
     def select(self, *cols: str) -> pa.Table:
@@ -237,17 +259,17 @@ class SQLQuery(BaseTable):  # noqa: D101
 
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> tea_tasting.aggr.Aggregates:
         """Aggregate table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics.
         """
-        return _aggregate(self, aggr_cols)
+        return _aggregate(self, aggr_specs)
 
 
 class SQLQueryGroupBy(BaseTableGroupBy):  # noqa: D101
@@ -267,17 +289,235 @@ class SQLQueryGroupBy(BaseTableGroupBy):  # noqa: D101
 
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
         """Aggregate grouped table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics by group value.
         """
-        return _aggregate(self.sql_query, aggr_cols, self.by)
+        return _aggregate(self.sql_query, aggr_specs, self.by)
+
+
+@overload
+def _aggregate(
+    sql_query: SQLQuery,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+    group_col: None = None,
+) -> tea_tasting.aggr.Aggregates:
+    ...
+
+@overload
+def _aggregate(
+    sql_query: SQLQuery,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+    group_col: str,
+) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+    ...
+
+def _aggregate(
+    sql_query: SQLQuery,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+    group_col: str | None = None,
+) -> tea_tasting.aggr.Aggregates | dict[Hashable, tea_tasting.aggr.Aggregates]:
+    query = sql_query.query.copy().subquery(_SUBQUERY)
+    if (
+        (not sql_query.var and any(spec.var_cols for spec in aggr_specs.values()))
+        or (not sql_query.cov and any(spec.cov_cols for spec in aggr_specs.values()))
+    ):
+        query = _add_centered_product_cols(
+            query=query,
+            aggr_specs=aggr_specs,
+            group_col=group_col,
+            var=sql_query.var,
+            cov=sql_query.cov,
+        )
+
+    exprs = _aggr_exprs(aggr_specs, group_col, var=sql_query.var, cov=sql_query.cov)
+    query = sqlglot.exp.select(*exprs).from_(query)
+    if group_col is not None:
+        query = query.group_by(_col(group_col))
+
+    with tea_tasting.backends._executor.Executor(sql_query.connection) as executor:
+        data = executor.execute(query.sql(dialect=sql_query.dialect)).to_dicts()
+    return _get_aggregates(data, aggr_specs, group_col)
+
+
+def _add_centered_product_cols(
+    query: sqlglot.exp.Subquery,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+    group_col: str | None,
+    *,
+    var: bool | str,
+    cov: bool | str,
+) -> sqlglot.exp.Subquery:
+    keep_cols = {
+        col
+        for spec in aggr_specs.values()
+        for col in (
+            *spec.mean_cols,
+            *spec.var_cols,
+            *(col for pair in spec.cov_cols for col in pair),
+            *spec.all_cols,
+        )
+    }
+    if group_col is not None:
+        keep_cols.add(group_col)
+
+    exprs: list[sqlglot.exp.Expr] = [_col(col) for col in sorted(keep_cols)]
+    for index, spec in enumerate(aggr_specs.values()):
+        condition = _condition(spec)
+        if var is False:
+            for col in spec.var_cols:
+                valid_col = _if_valid(condition, _float(col))
+                centered_col = valid_col - _mean_over(valid_col.copy(), group_col)
+                exprs.append(
+                    sqlglot.exp.alias_(
+                        centered_col * centered_col.copy(),
+                        _CENTERED_SQUARE.format(index, col),
+                    ),
+                )
+        if cov is False:
+            for left, right in spec.cov_cols:
+                valid_left = _if_valid(condition, _float(left))
+                valid_right = _if_valid(condition, _float(right))
+                centered_left = valid_left - _mean_over(valid_left.copy(), group_col)
+                centered_right = valid_right - _mean_over(valid_right.copy(), group_col)
+                exprs.append(
+                    sqlglot.exp.alias_(
+                        centered_left * centered_right,
+                        _CENTERED_PRODUCT.format(index, left, right),
+                    ),
+                )
+    return sqlglot.exp.select(*exprs).from_(query).subquery(_SUBQUERY)
+
+
+def _aggr_exprs(
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+    group_col: str | None,
+    *,
+    var: bool | str,
+    cov: bool | str,
+) -> list[sqlglot.exp.Expr]:
+    exprs: list[sqlglot.exp.Expr] = [_col(group_col)] if group_col is not None else []
+    for index, spec in enumerate(aggr_specs.values()):
+        condition = _condition(spec)
+        exprs.append(
+            sqlglot.exp.alias_(
+                sqlglot.exp.Count(
+                    this=sqlglot.exp.Star() if condition is None else _if_valid(
+                        condition,
+                        sqlglot.exp.Literal.number(1),
+                    ),
+                ),
+                _COUNT.format(index),
+            ),
+        )
+        exprs.extend(
+            sqlglot.exp.alias_(
+                sqlglot.exp.Avg(this=_if_valid(condition, _float(col))),
+                _MEAN.format(index, col),
+            )
+            for col in spec.mean_cols
+        )
+        exprs.extend(
+            sqlglot.exp.alias_(
+                _sample_var(index, col, condition, var=var),
+                _VAR.format(index, col),
+            )
+            for col in spec.var_cols
+        )
+        exprs.extend(
+            sqlglot.exp.alias_(
+                _sample_cov(index, left, right, condition, cov=cov),
+                _COV.format(index, left, right),
+            )
+            for left, right in spec.cov_cols
+        )
+    return exprs
+
+
+def _sample_var(
+    index: int,
+    col: str,
+    condition: sqlglot.exp.Expr | None,
+    *,
+    var: bool | str,
+) -> sqlglot.exp.Expr:
+    if var is False:
+        return _fallback_sample_aggr(_col(_CENTERED_SQUARE.format(index, col)))
+    value = _if_valid(condition, _float(col))
+    if var is True:
+        return sqlglot.exp.Variance(this=value)
+    return sqlglot.exp.Anonymous(this=var, expressions=[value])
+
+
+def _sample_cov(
+    index: int,
+    left: str,
+    right: str,
+    condition: sqlglot.exp.Expr | None,
+    *,
+    cov: bool | str,
+) -> sqlglot.exp.Expr:
+    if cov is False:
+        return _fallback_sample_aggr(_col(_CENTERED_PRODUCT.format(index, left, right)))
+    left_expr = _if_valid(condition, _float(left))
+    right_expr = _if_valid(condition, _float(right))
+    if cov is True:
+        return sqlglot.exp.CovarSamp(this=left_expr, expression=right_expr)
+    return sqlglot.exp.Anonymous(this=cov, expressions=[left_expr, right_expr])
+
+
+def _fallback_sample_aggr(
+    product_expr: sqlglot.exp.Expr,
+) -> sqlglot.exp.Expr:
+    count = sqlglot.exp.Count(this=product_expr.copy())
+    one = sqlglot.exp.Literal.number(1)
+    return sqlglot.exp.Case().when(
+        count > one,
+        sqlglot.exp.Sum(this=product_expr) / (count.copy() - one.copy()),
+    ).else_(sqlglot.exp.Null())
+
+
+def _mean_over(
+    expr: sqlglot.exp.Expr,
+    group_col: str | None,
+) -> sqlglot.exp.Expr:
+    return sqlglot.exp.Window(
+        this=sqlglot.exp.Avg(this=expr),
+        partition_by=[_col(group_col)] if group_col is not None else None,
+    )
+
+
+def _condition(
+    aggr_spec: tea_tasting.aggr.AggrSpec,
+) -> sqlglot.exp.Expr | None:
+    condition = None
+    for col in aggr_spec.all_cols:
+        predicate = _col(col).is_(sqlglot.exp.Null()).not_()
+        condition = predicate if condition is None else condition & predicate
+    return condition
+
+
+def _if_valid(
+    condition: sqlglot.exp.Expr | None,
+    expr: sqlglot.exp.Expr,
+) -> sqlglot.exp.Expr:
+    if condition is None:
+        return expr
+    return sqlglot.exp.Case().when(condition, expr).else_(sqlglot.exp.Null())
+
+
+def _float(col: str) -> sqlglot.exp.Expr:
+    return sqlglot.exp.cast(_col(col), "DOUBLE")
+
+
+def _col(col: str) -> sqlglot.exp.Column:
+    return sqlglot.exp.column(col)
 
 
 def _infer_dialect(connection: object) -> str:
@@ -290,186 +530,3 @@ def _infer_dialect(connection: object) -> str:
     if "mssql" in driver_name:
         return sqlglot.Dialects.TSQL
     return sqlglot.Dialects.POSTGRES
-
-
-@overload
-def _aggregate(
-    sql_query: SQLQuery,
-    aggr_cols: tea_tasting.aggr.AggrCols,
-    group_col: None = None,
-) -> tea_tasting.aggr.Aggregates:
-    ...
-
-@overload
-def _aggregate(
-    sql_query: SQLQuery,
-    aggr_cols: tea_tasting.aggr.AggrCols,
-    group_col: str,
-) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
-    ...
-
-def _aggregate(
-    sql_query: SQLQuery,
-    aggr_cols: tea_tasting.aggr.AggrCols,
-    group_col: str | None = None,
-) -> tea_tasting.aggr.Aggregates | dict[Hashable, tea_tasting.aggr.Aggregates]:
-    query = sql_query.query.copy().subquery(_SUBQUERY)
-    fallback_var_cols = () if sql_query.var else aggr_cols.var_cols
-    fallback_cov_cols = () if sql_query.cov else aggr_cols.cov_cols
-    if len(fallback_var_cols) > 0 or len(fallback_cov_cols) > 0:
-        query = _add_centered_product_cols(
-            query=query,
-            aggr_cols=aggr_cols,
-            group_col=group_col,
-            var_cols=fallback_var_cols,
-            cov_cols=fallback_cov_cols,
-        )
-
-    exprs = _aggr_exprs(
-        aggr_cols,
-        group_col,
-        var=sql_query.var,
-        cov=sql_query.cov,
-    )
-    query = sqlglot.exp.select(*exprs).from_(query)
-    if group_col is not None:
-        query = query.group_by(_col(group_col))
-
-    with tea_tasting.backends._executor.Executor(sql_query.connection) as executor:
-        data = executor.execute(query.sql(dialect=sql_query.dialect)).to_dicts()
-    return _get_aggregates(data, aggr_cols, group_col)
-
-
-def _add_centered_product_cols(
-    query: sqlglot.exp.Subquery,
-    aggr_cols: tea_tasting.aggr.AggrCols,
-    group_col: str | None,
-    *,
-    var_cols: tuple[str, ...],
-    cov_cols: tuple[tuple[str, str], ...],
-) -> sqlglot.exp.Subquery:
-    keep_cols = set(aggr_cols.mean_cols)
-    if len(var_cols) == 0:
-        keep_cols.update(aggr_cols.var_cols)
-    if len(cov_cols) == 0:
-        keep_cols.update(col for cols in aggr_cols.cov_cols for col in cols)
-    if group_col is not None:
-        keep_cols.add(group_col)
-
-    exprs: list[sqlglot.exp.Expression] = [_col(col) for col in keep_cols]
-    for col in var_cols:
-        centered = _float(col) - _mean_over(_float(col), group_col)
-        exprs.append(
-            sqlglot.exp.alias_(
-                centered * centered.copy(),
-                _CENTERED_SQUARE.format(col),
-            ),
-        )
-    for left, right in cov_cols:
-        valid = (
-            _col(left).is_(sqlglot.exp.Null()).not_() &
-            _col(right).is_(sqlglot.exp.Null()).not_()
-        )
-        left_float = _float(left)
-        right_float = _float(right)
-        left_valid = _if_valid(valid, left_float.copy())
-        right_valid = _if_valid(valid, right_float.copy())
-        centered_left = left_float - _mean_over(left_valid, group_col)
-        centered_right = right_float - _mean_over(right_valid, group_col)
-        exprs.append(
-            sqlglot.exp.alias_(
-                centered_left * centered_right,
-                _CENTERED_PRODUCT.format(left, right),
-            ),
-        )
-    return sqlglot.exp.select(*exprs).from_(query).subquery(_SUBQUERY)
-
-
-def _aggr_exprs(
-    aggr_cols: tea_tasting.aggr.AggrCols,
-    group_col: str | None,
-    *,
-    var: bool | str,
-    cov: bool | str,
-) -> list[sqlglot.exp.Expression]:
-    exprs = [_col(group_col)] if group_col is not None else []
-    if aggr_cols.has_count:
-        exprs.append(
-            sqlglot.exp.alias_(sqlglot.exp.Count(this=sqlglot.exp.Star()), _COUNT),
-        )
-    exprs.extend(
-        sqlglot.exp.alias_(sqlglot.exp.Avg(this=_float(col)), _MEAN.format(col))
-        for col in aggr_cols.mean_cols
-    )
-    exprs.extend(
-        sqlglot.exp.alias_(_sample_var(col, var=var), _VAR.format(col))
-        for col in aggr_cols.var_cols
-    )
-    exprs.extend(
-        sqlglot.exp.alias_(
-            _sample_cov(left, right, cov=cov),
-            _COV.format(left, right),
-        )
-        for left, right in aggr_cols.cov_cols
-    )
-    return exprs
-
-
-def _sample_var(col: str, *, var: bool | str) -> sqlglot.exp.Expression:
-    if var is True:
-        return sqlglot.exp.Variance(this=_float(col))
-    if isinstance(var, str):
-        return sqlglot.exp.Anonymous(this=var, expressions=[_float(col)])
-    return _fallback_sample_aggr(_col(_CENTERED_SQUARE.format(col)))
-
-
-def _sample_cov(
-    left: str,
-    right: str,
-    *,
-    cov: bool | str,
-) -> sqlglot.exp.Expression:
-    if cov is True:
-        return sqlglot.exp.CovarSamp(this=_float(left), expression=_float(right))
-    if isinstance(cov, str):
-        return sqlglot.exp.Anonymous(
-            this=cov,
-            expressions=[_float(left), _float(right)],
-        )
-    return _fallback_sample_aggr(_col(_CENTERED_PRODUCT.format(left, right)))
-
-
-def _fallback_sample_aggr(
-    product_expr: sqlglot.exp.Expression,
-) -> sqlglot.exp.Expression:
-    count = sqlglot.exp.Count(this=product_expr.copy())
-    one = sqlglot.exp.Literal.number(1)
-    return sqlglot.exp.Case().when(
-        count > one,
-        sqlglot.exp.Sum(this=product_expr) / (count.copy() - one.copy()),
-    ).else_(sqlglot.exp.Null())
-
-
-def _if_valid(
-    cond: sqlglot.exp.Expression,
-    then: sqlglot.exp.Expression,
-) -> sqlglot.exp.Expression:
-    return sqlglot.exp.Case().when(cond, then).else_(sqlglot.exp.Null())
-
-
-def _mean_over(
-    expr: sqlglot.exp.Expression,
-    group_col: str | None,
-) -> sqlglot.exp.Expression:
-    return sqlglot.exp.Window(
-        this=sqlglot.exp.Avg(this=expr),
-        partition_by=[_col(group_col)] if group_col is not None else None,
-    )
-
-
-def _float(col: str) -> sqlglot.exp.Expression:
-    return sqlglot.exp.cast(_col(col), "DOUBLE")
-
-
-def _col(col: str) -> sqlglot.exp.Column:
-    return sqlglot.exp.column(col)

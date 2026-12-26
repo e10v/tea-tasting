@@ -19,23 +19,19 @@ if TYPE_CHECKING:
     from collections.abc import Hashable
 
 
-def append_has_order(data: pa.Table) -> pa.Table:
-    return data.append_column(
-        "has_order",
-        pc.greater(data["orders"], 0).cast(pa.int64()),
-    )
-
 @pytest.fixture
 def data_arrow() -> pa.Table:
     return append_has_order(tea_tasting.datasets.make_users_data(n_users=100, rng=42))
 
 @pytest.fixture
-def data_aggr(data_arrow: pa.Table) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+def aggrs_by_variant(
+    data_arrow: pa.Table,
+) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     return tea_tasting.data.read_aggregates(
         data_arrow,
-        aggr_cols=tea_tasting.aggr.AggrCols(
-            has_count=True,
-            mean_cols=("has_order",),
+        aggr_specs=tea_tasting.aggr.AggrSpecs(
+            tea_tasting.aggr.AggrSpec(mean_cols=("has_order",)),
+            tea_tasting.aggr.AggrSpec(all_cols=()),
         ),
         variant="variant",
     )
@@ -90,13 +86,13 @@ def test_proportion_init_raises() -> None:
         )
 
 
-def test_proportion_aggr_cols() -> None:
+def test_proportion_aggr_spec() -> None:
     metric = tea_tasting.metrics.proportion.Proportion("a")
-    aggr_cols = metric.aggr_cols
-    assert aggr_cols.has_count is True
-    assert aggr_cols.mean_cols == ("a",)
-    assert aggr_cols.var_cols == ()
-    assert aggr_cols.cov_cols == ()
+    aggr_spec = metric.aggr_spec
+    assert aggr_spec.all_cols == ("a",)
+    assert aggr_spec.mean_cols == ("a",)
+    assert aggr_spec.var_cols == ()
+    assert aggr_spec.cov_cols == ()
 
 
 def test_proportion_analyze_frame(data_arrow: pa.Table) -> None:
@@ -128,10 +124,10 @@ def test_proportion_analyze_auto() -> None:
         assert not math.isnan(result.rel_effect_size_ci_upper)
 
 def test_proportion_analyze_barnard(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="barnard")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.control == pytest.approx(0.3584905660377358)
     assert result.treatment == pytest.approx(0.2765957446808511)
     assert result.effect_size == pytest.approx(-0.08189482135688475)
@@ -143,80 +139,85 @@ def test_proportion_analyze_barnard(
     assert result.pvalue == pytest.approx(0.530637102766593)
 
 def test_proportion_analyze_barnard_less_pooled(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="barnard", alternative="less", equal_var=True)
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.2894571757676508)
 
 def test_proportion_analyze_boschloo(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="boschloo")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.4000169399363184)
 
 def test_proportion_analyze_boschloo_greater(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="boschloo", alternative="greater")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.8249417819623234)
 
 def test_proportion_analyze_fisher(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="fisher")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.3999948918153569)
 
 def test_proportion_analyze_fisher_less(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="fisher", alternative="less")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.2546303652212273)
 
 def test_proportion_analyze_log_likelihood(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="log-likelihood")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.5076294534617167)
 
 def test_proportion_analyze_log_likelihood_no_corr(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="log-likelihood", correction=False)
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.37976268998844287)
 
 def test_proportion_analyze_pearson(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="pearson")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.pvalue == pytest.approx(0.5083165530405195)
 
 def test_proportion_analyze_pearson_zero_margin() -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="pearson")
     data = {
-        0: tea_tasting.aggr.Aggregates(count_=10, mean_={"has_order": 0}),
-        1: tea_tasting.aggr.Aggregates(count_=10, mean_={"has_order": 0}),
+        variant: tea_tasting.aggr.Aggregates({
+            ("has_order",): tea_tasting.aggr.Aggregate(
+                count=10,
+                means={"has_order": 0},
+            ),
+        })
+        for variant in (0, 1)
     }
     result = metric.analyze(data, 0, 1, variant="variant")  # ty:ignore[no-matching-overload]
     assert math.isnan(result.pvalue)
 
 def test_proportion_analyze_norm(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="norm")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.effect_size_ci_lower == pytest.approx(-0.2851524037206986)
     assert result.effect_size_ci_upper == pytest.approx(0.12136276100692911)
     assert result.rel_effect_size_ci_lower == pytest.approx(-0.5884358933441386)
@@ -224,11 +225,11 @@ def test_proportion_analyze_norm(
     assert result.pvalue == pytest.approx(0.5083165530405196)
 
 def test_proportion_analyze_norm_unpooled(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", equal_var=False)
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.effect_size_ci_lower == pytest.approx(-0.28368859581157896)
     assert result.effect_size_ci_upper == pytest.approx(0.11989895309780946)
     assert result.rel_effect_size_ci_lower == pytest.approx(-0.5939973223152473)
@@ -236,11 +237,11 @@ def test_proportion_analyze_norm_unpooled(
     assert result.pvalue == pytest.approx(0.5049066155125612)
 
 def test_proportion_analyze_norm_greater(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", alternative="greater")
-    result = metric.analyze(data_aggr, 1, 0, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 1, 0, variant="variant")
     assert result.effect_size_ci_lower == pytest.approx(-0.0919114073864812)
     assert result.effect_size_ci_upper == 1
     assert result.rel_effect_size_ci_lower == pytest.approx(-0.25445686244444576)
@@ -248,11 +249,11 @@ def test_proportion_analyze_norm_greater(
     assert result.pvalue == pytest.approx(0.2541582765202598)
 
 def test_proportion_analyze_norm_less(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", alternative="less")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.effect_size_ci_lower == -1
     assert result.effect_size_ci_upper == pytest.approx(0.0919114073864812)
     assert result.rel_effect_size_ci_lower == -1
@@ -260,27 +261,26 @@ def test_proportion_analyze_norm_less(
     assert result.pvalue == pytest.approx(0.2541582765202598)
 
 def test_proportion_analyze_norm_no_corr(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", correction=False)
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.effect_size_ci_lower == pytest.approx(-0.26508014358420723)
     assert result.effect_size_ci_upper == pytest.approx(0.10129050087043773)
     assert result.rel_effect_size_ci_lower == pytest.approx(-0.5647346534627081)
     assert result.rel_effect_size_ci_upper == pytest.approx(0.367670355686605)
     assert result.pvalue == pytest.approx(0.3809096823118986)
 
-
 def test_proportion_analyze_norm_corr_widens_ci(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric_corr = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", correction=True)
     metric_no_corr = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", correction=False)
-    result_corr = metric_corr.analyze(data_aggr, 0, 1, variant="variant")
-    result_no_corr = metric_no_corr.analyze(data_aggr, 0, 1, variant="variant")
+    result_corr = metric_corr.analyze(aggrs_by_variant, 0, 1, variant="variant")
+    result_no_corr = metric_no_corr.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result_corr.effect_size_ci_lower < result_no_corr.effect_size_ci_lower
     assert result_corr.effect_size_ci_upper > result_no_corr.effect_size_ci_upper
     assert (
@@ -300,8 +300,18 @@ def test_proportion_analyze_norm_ci_bounds_limited() -> None:
         correction=False,
     )
     data = {
-        0: tea_tasting.aggr.Aggregates(count_=20, mean_={"has_order": 0.05}),
-        1: tea_tasting.aggr.Aggregates(count_=20, mean_={"has_order": 1.0}),
+        0: tea_tasting.aggr.Aggregates({
+            ("has_order",): tea_tasting.aggr.Aggregate(
+                count=20,
+                means={"has_order": 0.05},
+            ),
+        }),
+        1: tea_tasting.aggr.Aggregates({
+            ("has_order",): tea_tasting.aggr.Aggregate(
+                count=20,
+                means={"has_order": 1.0},
+            ),
+        }),
     }
     result = metric.analyze(data, 0, 1, variant="variant")  # ty:ignore[no-matching-overload]
     assert result.effect_size_ci_lower == pytest.approx(0.640490098153452)
@@ -334,26 +344,19 @@ def test_sample_ratio_init_config() -> None:
     assert metric.correction is False
 
 
-def test_sample_ratio_aggr_cols() -> None:
+def test_sample_ratio_aggr_spec() -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio()
-    aggr_cols = metric.aggr_cols
-    assert aggr_cols.has_count is True
-    assert aggr_cols.mean_cols == ()
-    assert aggr_cols.var_cols == ()
-    assert aggr_cols.cov_cols == ()
+    aggr_spec = metric.aggr_spec
+    assert aggr_spec.all_cols == ()
+    assert aggr_spec.mean_cols == ()
+    assert aggr_spec.var_cols == ()
+    assert aggr_spec.cov_cols == ()
 
 
 def test_sample_ratio_analyze_frame(data_arrow: pa.Table) -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio()
     result = metric.analyze(data_arrow, 0, 1, variant="variant")
     assert isinstance(result, tea_tasting.metrics.proportion.SampleRatioResult)
-
-
-def test_sample_ratio_analyze_frame_requires_variant(data_arrow: pa.Table) -> None:
-    metric = tea_tasting.metrics.proportion.SampleRatio()
-    with pytest.raises(ValueError, match="variant"):
-        metric.analyze(data_arrow, 0, 1)
-
 
 def test_sample_ratio_analyze_auto() -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio()
@@ -375,35 +378,48 @@ def test_sample_ratio_analyze_auto() -> None:
         mock.assert_called_once()
 
 def test_sample_ratio_analyze_binom(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio(method="binom")
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.control == 53
     assert result.treatment == 47
     assert result.pvalue == pytest.approx(0.6172994135892521)
 
 def test_sample_ratio_analyze_norm_corr(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio(method="norm", correction=True)
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.control == 53
     assert result.treatment == 47
     assert result.pvalue == pytest.approx(0.6170750774519738)
 
 def test_sample_ratio_analyze_norm_no_corr(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio(method="norm", correction=False)
-    result = metric.analyze(data_aggr, 0, 1, variant="variant")
+    result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
     assert result.control == 53
     assert result.treatment == 47
     assert result.pvalue == pytest.approx(0.5485062355001472)
 
+def test_sample_ratio_analyze_frame_requires_variant(data_arrow: pa.Table) -> None:
+    metric = tea_tasting.metrics.proportion.SampleRatio()
+    with pytest.raises(ValueError, match="variant"):
+        metric.analyze(data_arrow, 0, 1)
+
+
 def test_sample_ratio_analyze_aggregates(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.proportion.SampleRatio()
     with pytest.raises(NotImplementedError):
-        metric.analyze_aggregates(data_aggr[0], data_aggr[1])
+        metric.analyze_aggregates(aggrs_by_variant[0][()], aggrs_by_variant[1][()])
+
+
+def append_has_order(data: pa.Table) -> pa.Table:
+    return data.append_column(
+        "has_order",
+        pc.greater(data["orders"], 0).cast(pa.int64()),
+    )

@@ -7,7 +7,7 @@ import functools
 import inspect
 import locale
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 import xml.etree.ElementTree as ET
 
 import pyarrow as pa
@@ -16,7 +16,7 @@ from tea_tasting.utils.checks import check_scalar
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Sequence
     from typing import Any, Literal, TypeVar
 
     import pandas as pd
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 def format_num(
-    val: float | int | None,
+    val: float | None,
     sig: int = 3,
     *,
     pct: bool = False,
@@ -136,10 +136,10 @@ def _cache_method[DictsReprMixinT: "DictsReprMixin", R](
     def cached_method(self: DictsReprMixinT) -> R:
         if self._cache is None:
             self._cache = {}
-        name = method.__name__  # ty:ignore[unresolved-attribute]
+        name = method.__name__  # ty:ignore[missing-attribute]
         if name not in self._cache:
             self._cache[name] = method(self)
-        return self._cache[name]  # ty:ignore[invalid-return-type]
+        return self._cache[name]  # ty:ignore[invalid-explicit-return]
     return functools.update_wrapper(cached_method, method)
 
 class DictsReprMixin(abc.ABC):
@@ -226,57 +226,6 @@ class DictsReprMixin(abc.ABC):
             escape_markdown=False,
         )
         return pretty_dicts
-
-
-    def _to_pretty_dicts(
-        self,
-        keys: Sequence[str] | None = None,
-        formatter: Callable[[dict[str, object], str], str] = get_and_format_num,
-        *,
-        max_rows: int | None = None,
-        escape_markdown: bool,
-    ) -> tuple[list[dict[str, str]], dict[str, int], dict[str, str]]:
-        if keys is None:
-            keys = self.default_keys
-        if max_rows is None:
-            max_rows = self.default_max_rows
-
-        dicts = self.to_dicts()
-        if max_rows <= 0 or len(dicts) <= max_rows:
-            return _format_pretty_dicts(
-                dicts,
-                keys,
-                formatter,
-                escape_markdown=escape_markdown,
-            )
-
-        bottom = max_rows // 2
-        top = max_rows - bottom
-        top_dicts, widths, key_labels = _format_pretty_dicts(
-            dicts[:top],
-            keys,
-            formatter,
-            escape_markdown=escape_markdown,
-        )
-        ellipsis_dicts, widths, key_labels = _format_pretty_dicts(
-            (dict.fromkeys(keys, "…"),),
-            keys,
-            lambda data, key: str(data[key]),
-            escape_markdown=escape_markdown,
-            key_labels=key_labels,
-            widths=widths,
-        )
-        bottom_dicts: list[dict[str, str]] = []
-        if bottom > 0:
-            bottom_dicts, widths, key_labels = _format_pretty_dicts(
-                dicts[-bottom:],
-                keys,
-                formatter,
-                escape_markdown=escape_markdown,
-                key_labels=key_labels,
-                widths=widths,
-            )
-        return top_dicts + ellipsis_dicts + bottom_dicts, widths, key_labels
 
 
     def to_string(
@@ -508,12 +457,12 @@ class DictsReprMixin(abc.ABC):
 
 
     def with_defaults(
-        self: DictsReprMixinT,
+        self,
         *,
         keys: Sequence[str] | None = None,
         max_rows: int | None = None,
         align: Literal["auto", "left", "right"] | None = None,
-    ) -> DictsReprMixinT:
+    ) -> Self:
         """Copies the object and sets the new default parameters.
 
         Args:
@@ -544,7 +493,7 @@ class DictsReprMixin(abc.ABC):
         return new_instance
 
 
-    def with_keys(self: DictsReprMixinT, keys: Sequence[str]) -> DictsReprMixinT:
+    def with_keys(self, keys: Sequence[str]) -> Self:
         """Copies the object and sets the new default `keys`.
 
         Args:
@@ -557,7 +506,7 @@ class DictsReprMixin(abc.ABC):
         return self.with_defaults(keys=keys)
 
 
-    def with_max_rows(self: DictsReprMixinT, max_rows: int) -> DictsReprMixinT:
+    def with_max_rows(self, max_rows: int) -> Self:
         """Copies the object and sets the new default `max_rows`.
 
         Args:
@@ -568,6 +517,57 @@ class DictsReprMixin(abc.ABC):
             A copy of the object with the new default `max_rows`.
         """
         return self.with_defaults(max_rows=max_rows)
+
+
+    def _to_pretty_dicts(
+        self,
+        keys: Sequence[str] | None = None,
+        formatter: Callable[[dict[str, object], str], str] = get_and_format_num,
+        *,
+        max_rows: int | None = None,
+        escape_markdown: bool,
+    ) -> tuple[list[dict[str, str]], dict[str, int], dict[str, str]]:
+        if keys is None:
+            keys = self.default_keys
+        if max_rows is None:
+            max_rows = self.default_max_rows
+
+        dicts = self.to_dicts()
+        if max_rows <= 0 or len(dicts) <= max_rows:
+            return _format_pretty_dicts(
+                dicts,
+                keys,
+                formatter,
+                escape_markdown=escape_markdown,
+            )
+
+        bottom = max_rows // 2
+        top = max_rows - bottom
+        top_dicts, widths, key_labels = _format_pretty_dicts(
+            dicts[:top],
+            keys,
+            formatter,
+            escape_markdown=escape_markdown,
+        )
+        ellipsis_dicts, widths, key_labels = _format_pretty_dicts(
+            (dict.fromkeys(keys, "…"),),
+            keys,
+            lambda data, key: str(data[key]),
+            escape_markdown=escape_markdown,
+            key_labels=key_labels,
+            widths=widths,
+        )
+        bottom_dicts: list[dict[str, str]] = []
+        if bottom > 0:
+            bottom_dicts, widths, key_labels = _format_pretty_dicts(
+                dicts[-bottom:],
+                keys,
+                formatter,
+                escape_markdown=escape_markdown,
+                key_labels=key_labels,
+                widths=widths,
+            )
+        return top_dicts + ellipsis_dicts + bottom_dicts, widths, key_labels
 
 
     def _mime_(self) -> tuple[str, str]:
@@ -618,6 +618,46 @@ class DictsReprMixin(abc.ABC):
         return self.to_string()
 
 
+class ReprMixin:
+    """A mixin class that provides a method for generating a string representation.
+
+    Representation string is generated based on parameters values saved in attributes.
+    """
+    def __repr__(self) -> str:
+        """Object representation."""
+        if self.__class__.__init__ is object.__init__:
+            return f"{self.__class__.__name__}()"
+
+        parameters = tuple(
+            parameter
+            for parameter in inspect.signature(
+                self.__class__.__init__,
+            ).parameters.values()
+            if parameter.name != "self"
+            and parameter.kind != inspect.Parameter.VAR_KEYWORD
+        )
+        has_var_positional = any(
+            parameter.kind == inspect.Parameter.VAR_POSITIONAL
+            for parameter in parameters
+        )
+        values = []
+        for parameter in parameters:
+            value = getattr(self, parameter.name)
+            if parameter.kind == inspect.Parameter.VAR_POSITIONAL:
+                values.extend(repr(item) for item in value)
+            elif (
+                parameter.kind == inspect.Parameter.POSITIONAL_ONLY
+                or (
+                    has_var_positional
+                    and parameter.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+                )
+            ):
+                values.append(repr(value))
+            else:
+                values.append(f"{parameter.name}={value!r}")
+        return f"{self.__class__.__name__}({', '.join(values)})"
+
+
 def _format_pretty_dicts(
     dicts: Sequence[dict[str, Any]],
     keys: Sequence[str],
@@ -653,28 +693,3 @@ def _format_pretty_dicts(
 def _escape_markdown(text: str) -> str:
     """Escape text for Markdown table rendering."""
     return text.replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
-
-
-class ReprMixin:
-    """A mixin class that provides a method for generating a string representation.
-
-    Representation string is generated based on parameters values saved in attributes.
-    """
-    @classmethod
-    def _get_param_names(cls) -> Iterator[str]:
-        if cls.__init__ is object.__init__:
-            return
-        init_signature = inspect.signature(cls.__init__)
-
-        for p in init_signature.parameters.values():
-            if p.kind == p.VAR_POSITIONAL:
-                raise RuntimeError(
-                    "There should not be positional parameters in the __init__.")
-            if p.name != "self" and p.kind != p.VAR_KEYWORD:
-                yield p.name
-
-    def __repr__(self) -> str:
-        """Object representation."""
-        params = {p: getattr(self, p) for p in self._get_param_names()}
-        params_repr = ", ".join(f"{k}={v!r}" for k, v in params.items())
-        return f"{self.__class__.__name__}({params_repr})"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 
 if TYPE_CHECKING:
@@ -11,9 +11,9 @@ if TYPE_CHECKING:
 
 
 def div(
-    numer: float | int,
-    denom: float | int,
-    fill_zero_div: float | int | Literal["auto"] = "auto",
+    numer: float,
+    denom: float,
+    fill_zero_div: float | Literal["auto"] = "auto",
 ) -> float | int:
     """Perform division, providing specified results for cases of division by zero.
 
@@ -137,26 +137,26 @@ class _NumericBase:
         return numeric(math.ceil(self.value), self.fill_zero_div)
 
 
-class Float(_NumericBase, float):
+class Float(_NumericBase, float):  # ty: ignore[incompatible-method-override]
     """Float that gracefully handles division by zero errors."""
     def __new__(
         cls,
         value: Any,
-        fill_zero_div: float | int | Literal["auto"] = "auto",
-    ) -> Float:
+        fill_zero_div: float | Literal["auto"] = "auto",
+    ) -> Self:
         """Float that gracefully handles division by zero errors."""
         instance = float.__new__(cls, value)
         instance.value = float(value)
         instance.fill_zero_div = fill_zero_div
         return instance
 
-class Int(_NumericBase, int):
+class Int(_NumericBase, int):  # ty: ignore[incompatible-method-override]
     """Integer that gracefully handles division by zero errors."""
     def __new__(
         cls,
         value: Any,
-        fill_zero_div: float | int | Literal["auto"] = "auto",
-    ) -> Int:
+        fill_zero_div: float | Literal["auto"] = "auto",
+    ) -> Self:
         """Integer that gracefully handles division by zero errors."""
         instance = int.__new__(cls, value)
         instance.value = int(value)
@@ -168,7 +168,7 @@ type Numeric = Float | Int
 
 def numeric(
     value: object,
-    fill_zero_div: float | int | Literal["auto"] = "auto",
+    fill_zero_div: float | Literal["auto"] = "auto",
 ) -> Numeric:
     """Convert an object to a numeric type that gracefully handles division by zero.
 

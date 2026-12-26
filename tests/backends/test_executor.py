@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 from typing import Any
 
 import pyarrow as pa
@@ -88,10 +88,10 @@ def test_executor_to_arrow_fetchall() -> None:
             "a",
             b"b",
             True,
-            datetime.date(2026, 7, 4),
-            datetime.datetime(2026, 7, 4, 1, 2, 3, 456),
-            datetime.time(1, 2, 3, 456),
-            datetime.timedelta(days=1, seconds=2, microseconds=3),
+            dt.date(2026, 7, 4),
+            dt.datetime(2026, 7, 4, 1, 2, 3, 456),
+            dt.time(1, 2, 3, 456),
+            dt.timedelta(days=1, seconds=2, microseconds=3),
             None,
             "unknown",
         )],
@@ -101,10 +101,10 @@ def test_executor_to_arrow_fetchall() -> None:
             ("s", "VARCHAR(32)"),
             ("b", bytes),
             ("ok", bool),
-            ("date", datetime.date),
-            ("datetime", datetime.datetime),
-            ("time", datetime.time),
-            ("timedelta", datetime.timedelta),
+            ("date", dt.date),
+            ("datetime", dt.datetime),
+            ("time", dt.time),
+            ("timedelta", dt.timedelta),
             ("none_type", type(None)),
             ("unknown", None),
         ],
@@ -129,13 +129,19 @@ def test_executor_to_arrow_fetchall() -> None:
         "s": "a",
         "b": b"b",
         "ok": True,
-        "date": datetime.date(2026, 7, 4),
-        "datetime": datetime.datetime(2026, 7, 4, 1, 2, 3, 456),
-        "time": datetime.time(1, 2, 3, 456),
-        "timedelta": datetime.timedelta(days=1, seconds=2, microseconds=3),
+        "date": dt.date(2026, 7, 4),
+        "datetime": dt.datetime(2026, 7, 4, 1, 2, 3, 456),
+        "time": dt.time(1, 2, 3, 456),
+        "timedelta": dt.timedelta(days=1, seconds=2, microseconds=3),
         "none_type": None,
         "unknown": "unknown",
     }]
+
+
+def test_executor_to_arrow_fetchmany() -> None:
+    cursor = FakeCursor([(1,), (2,), (3,)], [("x", "INTEGER")])
+    table = Executor(cursor).to_arrow(chunk_size=2)
+    assert table.to_pylist() == [{"x": 1}, {"x": 2}, {"x": 3}]
 
 
 def test_executor_to_arrow_sql_type_aliases() -> None:
@@ -191,10 +197,11 @@ def test_executor_to_arrow_sql_type_aliases() -> None:
     })
 
 
-def test_executor_to_arrow_fetchmany() -> None:
-    cursor = FakeCursor([(1,), (2,), (3,)], [("x", "INTEGER")])
-    table = Executor(cursor).to_arrow(chunk_size=2)
-    assert table.to_pylist() == [{"x": 1}, {"x": 2}, {"x": 3}]
+def test_executor_to_arrow_unknown_string_type() -> None:
+    cursor = FakeCursor([(1,)], [("x", "GEOMETRY")])
+    table = Executor(cursor).to_arrow(chunk_size=None)
+    assert table.schema == pa.schema({"x": pa.int64()})
+    assert table.to_pylist() == [{"x": 1}]
 
 
 def test_executor_to_arrow_fetchmany_unknown_type_infers_once() -> None:
@@ -209,13 +216,6 @@ def test_executor_to_arrow_fetchmany_unknown_type_promotes_schema() -> None:
     table = Executor(cursor).to_arrow(chunk_size=1)
     assert table.schema == pa.schema({"x": pa.float64()})
     assert table.to_pylist() == [{"x": 1.0}, {"x": 1.5}]
-
-
-def test_executor_to_arrow_unknown_string_type() -> None:
-    cursor = FakeCursor([(1,)], [("x", "GEOMETRY")])
-    table = Executor(cursor).to_arrow(chunk_size=None)
-    assert table.schema == pa.schema({"x": pa.int64()})
-    assert table.to_pylist() == [{"x": 1}]
 
 
 def test_executor_to_arrow_fetchmany_empty_unknown() -> None:

@@ -24,28 +24,6 @@ def data_arrow() -> pa.Table:
     return tea_tasting.datasets.make_users_data(n_users=100, covariates=True, rng=42)
 
 @pytest.fixture
-def data_aggr(data_arrow: pa.Table) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
-    cols = (
-        "sessions", "orders", "revenue",
-        "sessions_covariate", "orders_covariate", "revenue_covariate",
-    )
-    return tea_tasting.data.read_aggregates(
-        data_arrow,
-        aggr_cols=tea_tasting.aggr.AggrCols(
-            has_count=True,
-            mean_cols=cols,
-            var_cols=cols,
-            cov_cols=tuple(
-                (col0, col1)
-                for col0 in cols
-                for col1 in cols
-                if col0 < col1
-            ),
-        ),
-        variant="variant",
-    )
-
-@pytest.fixture
 def power_data_arrow() -> pa.Table:
     return tea_tasting.datasets.make_users_data(
         n_users=100, covariates=True, rng=42,
@@ -53,24 +31,42 @@ def power_data_arrow() -> pa.Table:
     )
 
 @pytest.fixture
-def power_data_aggr(power_data_arrow: pa.Table) -> tea_tasting.aggr.Aggregates:
-    cols = (
-        "sessions", "orders", "revenue",
-        "sessions_covariate", "orders_covariate", "revenue_covariate",
+def aggrs_by_variant(
+    data_arrow: pa.Table,
+) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+    metric_specs = (
+        tea_tasting.metrics.mean.RatioOfMeans("orders").aggr_spec,
+        tea_tasting.metrics.mean.RatioOfMeans("orders", "sessions").aggr_spec,
+        tea_tasting.metrics.mean.RatioOfMeans(
+            "orders",
+            "sessions",
+            "orders_covariate",
+            "sessions_covariate",
+        ).aggr_spec,
+        tea_tasting.metrics.mean.RatioOfMeans(
+            "orders",
+            numer_covariate="orders_covariate",
+        ).aggr_spec,
+    )
+    return tea_tasting.data.read_aggregates(
+        data_arrow,
+        aggr_specs=tea_tasting.aggr.AggrSpecs(*metric_specs),
+        variant="variant",
+    )
+
+@pytest.fixture
+def power_aggrs(power_data_arrow: pa.Table) -> tea_tasting.aggr.Aggregates:
+    metric_specs = (
+        tea_tasting.metrics.mean.RatioOfMeans("orders").aggr_spec,
+        tea_tasting.metrics.mean.RatioOfMeans("orders", "sessions").aggr_spec,
+        tea_tasting.metrics.mean.RatioOfMeans(
+            "orders",
+            numer_covariate="orders_covariate",
+        ).aggr_spec,
     )
     return tea_tasting.data.read_aggregates(
         power_data_arrow,
-        aggr_cols=tea_tasting.aggr.AggrCols(
-            has_count=True,
-            mean_cols=cols,
-            var_cols=cols,
-            cov_cols=tuple(
-                (col0, col1)
-                for col0 in cols
-                for col1 in cols
-                if col0 < col1
-            ),
-        ),
+        aggr_specs=tea_tasting.aggr.AggrSpecs(*metric_specs),
     )
 
 
@@ -146,21 +142,21 @@ def test_ratio_of_means_init_config() -> None:
     assert metric.n_obs == (5_000, 10_000)
 
 
-def test_ratio_of_means_aggr_cols() -> None:
+def test_ratio_of_means_aggr_spec() -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(
         numer="a",
         denom="b",
         numer_covariate="c",
     )
-    aggr_cols = metric.aggr_cols
-    assert isinstance(aggr_cols, tea_tasting.aggr.AggrCols)
-    assert aggr_cols.has_count is True
-    assert set(aggr_cols.mean_cols) == {"a", "b", "c"}
-    assert len(aggr_cols.mean_cols) == 3
-    assert set(aggr_cols.var_cols) == {"a", "b", "c"}
-    assert len(aggr_cols.var_cols) == 3
-    assert len(aggr_cols.cov_cols) == 3
-    assert set(aggr_cols.cov_cols) == {("a", "b"), ("a", "c"), ("b", "c")}
+    aggr_spec = metric.aggr_spec
+    assert isinstance(aggr_spec, tea_tasting.aggr.AggrSpec)
+    assert aggr_spec.all_cols == ("a", "b", "c")
+    assert set(aggr_spec.mean_cols) == {"a", "b", "c"}
+    assert len(aggr_spec.mean_cols) == 3
+    assert set(aggr_spec.var_cols) == {"a", "b", "c"}
+    assert len(aggr_spec.var_cols) == 3
+    assert len(aggr_spec.cov_cols) == 3
+    assert set(aggr_spec.cov_cols) == {("a", "b"), ("a", "c"), ("b", "c")}
 
 
 def test_ratio_of_means_analyze_frame(data_arrow: pa.Table) -> None:
@@ -172,10 +168,10 @@ def test_ratio_of_means_analyze_frame(data_arrow: pa.Table) -> None:
     assert isinstance(result, tea_tasting.metrics.mean.MeanResult)
 
 def test_ratio_of_means_analyze_basic(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(numer="orders")
-    result = metric.analyze(data_aggr, 0, 1)
+    result = metric.analyze(aggrs_by_variant, 0, 1)
     assert isinstance(result, tea_tasting.metrics.mean.MeanResult)
     assert result.control == pytest.approx(0.5660377358490566)
     assert result.treatment == pytest.approx(0.3829787234042553)
@@ -189,7 +185,7 @@ def test_ratio_of_means_analyze_basic(
     assert result.statistic == pytest.approx(-1.1447678040118034)
 
 def test_ratio_of_means_analyze_ratio_greater_equal_var(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(
         numer="orders",
@@ -197,7 +193,7 @@ def test_ratio_of_means_analyze_ratio_greater_equal_var(
         alternative="greater",
         equal_var=True,
     )
-    result = metric.analyze(data_aggr, 0, 1)
+    result = metric.analyze(aggrs_by_variant, 0, 1)
     assert isinstance(result, tea_tasting.metrics.mean.MeanResult)
     assert result.control == pytest.approx(0.2857142857142857)
     assert result.treatment == pytest.approx(0.20224719101123595)
@@ -211,7 +207,7 @@ def test_ratio_of_means_analyze_ratio_greater_equal_var(
     assert result.statistic == pytest.approx(-1.0794048813446926)
 
 def test_ratio_of_means_analyze_ratio_less_use_norm(
-    data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates],
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(
         numer="orders",
@@ -221,7 +217,7 @@ def test_ratio_of_means_analyze_ratio_less_use_norm(
         alternative="less",
         use_t=False,
     )
-    result = metric.analyze(data_aggr, 0, 1)
+    result = metric.analyze(aggrs_by_variant, 0, 1)
     assert isinstance(result, tea_tasting.metrics.mean.MeanResult)
     assert result.control == pytest.approx(0.25572348175909004)
     assert result.treatment == pytest.approx(0.23549786496156158)
@@ -250,7 +246,7 @@ def test_ratio_of_means_solve_power_frame(power_data_arrow: pa.Table) -> None:
     assert result.rel_effect_size == 0.1
 
 def test_ratio_of_means_solve_power_power(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(
         numer="orders",
@@ -258,24 +254,26 @@ def test_ratio_of_means_solve_power_power(
         rel_effect_size=0.1,
         n_obs=10_000,
     )
-    results = metric.solve_power(power_data_aggr, "power")
+    results = metric.solve_power(power_aggrs, "power")
     assert isinstance(results, tea_tasting.metrics.base.MetricPowerResults)
     assert len(results) == 1
     result = results[0]
     assert result.power == pytest.approx(0.895653144822902)
-    assert result.effect_size == pytest.approx(0.1 * power_data_aggr.mean("orders"))
+    assert result.effect_size == pytest.approx(
+        0.1 * power_aggrs[("orders",)].mean("orders"),
+    )
     assert result.rel_effect_size == 0.1
     assert result.n_obs == 10_000
 
 def test_ratio_of_means_solve_power_effect_size(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(
         numer="orders",
         alternative="less",
         n_obs=10_000,
     )
-    results = metric.solve_power(power_data_aggr, "effect_size")
+    results = metric.solve_power(power_aggrs, "effect_size")
     assert isinstance(results, tea_tasting.metrics.base.MetricPowerResults)
     assert len(results) == 1
     result = results[0]
@@ -285,10 +283,10 @@ def test_ratio_of_means_solve_power_effect_size(
     assert result.n_obs == 10_000
 
 def test_ratio_of_means_solve_power_rel_effect_size(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(numer="orders", n_obs=10_000)
-    results = metric.solve_power(power_data_aggr, "rel_effect_size")
+    results = metric.solve_power(power_aggrs, "rel_effect_size")
     assert isinstance(results, tea_tasting.metrics.base.MetricPowerResults)
     assert len(results) == 1
     result = results[0]
@@ -298,37 +296,38 @@ def test_ratio_of_means_solve_power_rel_effect_size(
     assert result.n_obs == 10_000
 
 def test_ratio_of_means_solve_power_n_obs(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(numer="orders", effect_size=0.05)
-    results = metric.solve_power(power_data_aggr, "n_obs")
+    results = metric.solve_power(power_aggrs, "n_obs")
     assert isinstance(results, tea_tasting.metrics.base.MetricPowerResults)
     assert len(results) == 1
     result = results[0]
     assert result.power == 0.8
     assert result.effect_size == 0.05
     assert result.rel_effect_size == pytest.approx(
-        0.05 / power_data_aggr.mean("orders"))
+        0.05 / power_aggrs[("orders",)].mean("orders"),
+    )
     assert result.n_obs == 8236
 
 def test_ratio_of_means_solve_power_multi(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(
         numer="orders",
         rel_effect_size=(0.05, 0.1),
         n_obs=(5_000, 10_000),
     )
-    results = metric.solve_power(power_data_aggr, "power")
+    results = metric.solve_power(power_aggrs, "power")
     assert isinstance(results, tea_tasting.metrics.base.MetricPowerResults)
     assert len(results) == 4
 
 def test_ratio_of_means_solve_power_raises_effect_size(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(numer="orders")
     with pytest.raises(ValueError, match="One of them should be defined"):
-        metric.solve_power(power_data_aggr, "power")
+        metric.solve_power(power_aggrs, "power")
     with pytest.raises(ValueError, match="Only one of them should be defined"):
         tea_tasting.metrics.mean.RatioOfMeans(
             numer="orders",
@@ -337,17 +336,19 @@ def test_ratio_of_means_solve_power_raises_effect_size(
         )
 
 def test_ratio_of_means_solve_power_raises_max_iter(
-    power_data_aggr: tea_tasting.aggr.Aggregates,
+    power_aggrs: tea_tasting.aggr.Aggregates,
 ) -> None:
     metric = tea_tasting.metrics.mean.RatioOfMeans(numer="orders", rel_effect_size=0.01)
     with (
         unittest.mock.patch("tea_tasting.metrics.mean.MAX_ITER", 1),
         pytest.raises(RuntimeError, match="Maximum number of iterations"),
     ):
-        metric.solve_power(power_data_aggr, "n_obs")
+        metric.solve_power(power_aggrs, "n_obs")
 
 
-def test_mean_analyze(data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates]) -> None:
+def test_mean_analyze(
+    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
+) -> None:
     metric = tea_tasting.metrics.mean.Mean(
         "orders",
         covariate="orders_covariate",
@@ -364,10 +365,12 @@ def test_mean_analyze(data_aggr: dict[Hashable, tea_tasting.aggr.Aggregates]) ->
         equal_var=True,
         use_t=False,
     )
-    assert metric.analyze(data_aggr, 0, 1) == ratio_metric.analyze(data_aggr, 0, 1)
+    assert metric.analyze(aggrs_by_variant, 0, 1) == ratio_metric.analyze(
+        aggrs_by_variant, 0, 1,
+    )
 
 
-def test_mean_solve_power(power_data_aggr: tea_tasting.aggr.Aggregates) -> None:
+def test_mean_solve_power(power_aggrs: tea_tasting.aggr.Aggregates) -> None:
     metric = tea_tasting.metrics.mean.Mean(
         "orders",
         covariate="orders_covariate",
@@ -386,5 +389,5 @@ def test_mean_solve_power(power_data_aggr: tea_tasting.aggr.Aggregates) -> None:
         use_t=False,
         rel_effect_size=0.1,
     )
-    assert metric.solve_power(power_data_aggr, "power") ==  ratio_metric.solve_power(
-        power_data_aggr, "power")
+    assert metric.solve_power(power_aggrs, "power") ==  ratio_metric.solve_power(
+        power_aggrs, "power")

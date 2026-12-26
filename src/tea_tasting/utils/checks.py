@@ -105,7 +105,7 @@ def auto_check(value: float, name: Literal["power"]) -> float:
     ...
 
 @overload
-def auto_check(value: float | int, name: Literal["ratio"]) -> float | int:
+def auto_check(value: float, name: Literal["ratio"]) -> float | int:
     ...
 
 @overload

@@ -92,7 +92,7 @@ def _(mo):
     The metric should have the following methods and properties defined:
 
     - Method `__init__` checks and saves metric parameters.
-    - Property `aggr_cols` returns columns to be aggregated for analysis for each type of statistic.
+    - Property `aggr_spec` returns the aggregation specification for the analysis.
     - Method `analyze_aggregates` analyzes the metric using aggregated statistics.
 
     Let's define the metric and discuss each method in detail:
@@ -115,21 +115,18 @@ def _(Literal, ProportionResult, np, scipy, tea_tasting):
             self.method = tea_tasting.utils.check_scalar(
                 method, "method", typ=str, in_={"g-test", "pearson"})
         @property
-        def aggr_cols(self) -> tea_tasting.aggr.AggrCols:
-            return tea_tasting.aggr.AggrCols(
-                has_count=True,
-                mean_cols=(self.column,),
-            )
+        def aggr_spec(self) -> tea_tasting.aggr.AggrSpec:
+            return tea_tasting.aggr.AggrSpec(mean_cols=(self.column,))
         def analyze_aggregates(
             self,
-            control: tea_tasting.aggr.Aggregates,
-            treatment: tea_tasting.aggr.Aggregates,
+            control: tea_tasting.aggr.Aggregate,
+            treatment: tea_tasting.aggr.Aggregate,
         ) -> ProportionResult:
             observed = np.empty(shape=(2, 2), dtype=np.int64)
-            observed[0, 0] = round(control.count() * control.mean(self.column))
-            observed[1, 0] = control.count() - observed[0, 0]
-            observed[0, 1] = round(treatment.count() * treatment.mean(self.column))
-            observed[1, 1] = treatment.count() - observed[0, 1]
+            observed[0, 0] = round(control.count * control.mean(self.column))
+            observed[1, 0] = control.count - observed[0, 0]
+            observed[0, 1] = round(treatment.count * treatment.mean(self.column))
+            observed[1, 1] = treatment.count - observed[0, 1]
             res = scipy.stats.chi2_contingency(
                 observed=observed,
                 correction=self.correction,
@@ -152,9 +149,9 @@ def _(mo):
     mo.md(r"""
     Method `__init__` saves metric parameters to be used in the analysis. You can use utility functions [`check_scalar`](https://tea-tasting.e10v.me/api/utils/checks/#tea_tasting.utils.checks.check_scalar) and [`auto_check`](https://tea-tasting.e10v.me/api/utils/checks/#tea_tasting.utils.checks.auto_check) to check parameter values.
 
-    Property `aggr_cols` returns an instance of [`AggrCols`](https://tea-tasting.e10v.me/api/aggr/#tea_tasting.aggr.AggrCols). Analysis of proportion requires the number of rows (`has_count=True`) and the average value for the column of interest (`mean_cols=(self.column,)`) for each variant.
+    Property `aggr_spec` returns an instance of [`AggrSpec`](https://tea-tasting.e10v.me/api/aggr/#tea_tasting.aggr.AggrSpec). Analysis of proportion requests the average value for the column of interest (`mean_cols=(self.column,)`). `AggrSpec` infers `all_cols=(self.column,)`, so the data layer calculates both the mean and the sample count from rows where that column is non-null.
 
-    Method `analyze_aggregates` accepts two parameters: `control` and `treatment` data as instances of class [`Aggregates`](https://tea-tasting.e10v.me/api/aggr/#tea_tasting.aggr.Aggregates). They contain values for statistics and columns specified in `aggr_cols`.
+    Method `analyze_aggregates` accepts two parameters: `control` and `treatment` data as instances of class [`Aggregate`](https://tea-tasting.e10v.me/api/aggr/#tea_tasting.aggr.Aggregate). Each object contains the count and moments for the consistent sample specified by `aggr_spec`.
 
     Method `analyze_aggregates` returns an instance of `ProportionResult`, defined earlier, with the analysis result.
 

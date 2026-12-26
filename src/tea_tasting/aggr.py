@@ -1,190 +1,201 @@
-"""Module for working with aggregated statistics: count, mean, var, cov."""
+"""Define aggregation requests and aggregated statistics."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import tea_tasting.utils
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Iterator
 
 
-class AggrCols(tea_tasting.utils.ReprMixin):  # noqa: D101
-    has_count: bool
+class AggrSpec(tea_tasting.utils.ReprMixin):  # noqa: D101
     mean_cols: tuple[str, ...]
     var_cols: tuple[str, ...]
     cov_cols: tuple[tuple[str, str], ...]
+    all_cols: tuple[str, ...]
 
     def __init__(
         self,
-        has_count: bool = False,  # noqa: FBT001, FBT002
-        mean_cols: Sequence[str] = (),
-        var_cols: Sequence[str] = (),
-        cov_cols: Sequence[tuple[str, str]] = (),
+        *,
+        mean_cols: Iterable[str] = (),
+        var_cols: Iterable[str] = (),
+        cov_cols: Iterable[tuple[str, str]] = (),
+        all_cols: Iterable[str] | None = None,
     ) -> None:
-        """Columns to be aggregated for a metric analysis.
+        """Specify moments and the complete-case sample used to calculate them.
 
         Args:
-            has_count: If `True`, include the sample size.
-            mean_cols: Column names for calculation of sample means.
-            var_cols: Column names for calculation of sample variances.
-            cov_cols: Pairs of column names for calculation of sample covariances.
+            mean_cols: Columns for which to calculate sample means.
+            var_cols: Columns for which to calculate sample variances.
+            cov_cols: Column pairs for which to calculate sample covariances.
+            all_cols: Columns that must all be non-null. If omitted, infer them
+                from the requested moments.
         """
-        self.has_count = tea_tasting.utils.check_scalar(
-            has_count,
-            "has_count",
-            typ=bool,
-        )
-        self.mean_cols, self.var_cols, self.cov_cols = _validate_aggr_cols(
-            mean_cols,
-            var_cols,
-            cov_cols,
-        )
+        self.mean_cols = _validate_cols(mean_cols, "mean_cols")
+        self.var_cols = _validate_cols(var_cols, "var_cols")
+        self.cov_cols = tuple(sorted({
+            _sorted_tuple(
+                tea_tasting.utils.check_scalar(left, "cov_cols", typ=str),
+                tea_tasting.utils.check_scalar(right, "cov_cols", typ=str),
+            )
+            for left, right in cov_cols
+        }))
+        if all_cols is None:
+            all_cols = (
+                *self.mean_cols,
+                *self.var_cols,
+                *(col for pair in self.cov_cols for col in pair),
+            )
+        self.all_cols = _validate_cols(all_cols, "all_cols")
 
-    def __or__(self, other: AggrCols) -> AggrCols:
-        """Merge two aggregation column specifications.
+
+class AggrSpecs(Mapping[tuple[str, ...], AggrSpec], tea_tasting.utils.ReprMixin):  # noqa: D101
+    def __init__(self, *aggr_specs: AggrSpec) -> None:
+        """Merge aggregation requests that use the same complete-case sample.
 
         Args:
-            other: Second object.
+            *aggr_specs: Individual aggregation specifications.
+        """
+        self.aggr_specs = aggr_specs
+        grouped: dict[
+            tuple[str, ...],
+            tuple[set[str], set[str], set[tuple[str, str]]],
+        ] = {}
+
+        for aggr_spec in self.aggr_specs:
+            mean_cols, var_cols, cov_cols = grouped.setdefault(
+                aggr_spec.all_cols,
+                (set(), set(), set()),
+            )
+            mean_cols.update(aggr_spec.mean_cols)
+            var_cols.update(aggr_spec.var_cols)
+            cov_cols.update(aggr_spec.cov_cols)
+
+        self._data = {
+            all_cols: AggrSpec(
+                mean_cols=mean_cols,
+                var_cols=var_cols,
+                cov_cols=cov_cols,
+                all_cols=all_cols,
+            )
+            for all_cols, (mean_cols, var_cols, cov_cols) in grouped.items()
+        }
+
+    def __getitem__(self, key: tuple[str, ...]) -> AggrSpec:
+        """Return the aggregation request for a complete-case sample.
+
+        Args:
+            key: Complete-case sample columns.
 
         Returns:
-            Merged column specifications.
+            Aggregation request for the sample.
         """
-        return AggrCols(
-            has_count=self.has_count or other.has_count,
-            mean_cols=(*self.mean_cols, *other.mean_cols),
-            var_cols=(*self.var_cols, *other.var_cols),
-            cov_cols=(*self.cov_cols, *other.cov_cols),
-        )
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[tuple[str, ...]]:
+        """Iterate over complete-case sample keys."""
+        return iter(self._data)
 
     def __len__(self) -> int:
-        """Total length of all object attributes.
+        """Return the number of complete-case samples."""
+        return len(self._data)
 
-        If has_count is True then its value is 1, or 0 otherwise.
+    def __or__(self, other: AggrSpecs) -> AggrSpecs:
+        """Merge two aggregation specifications.
+
+        Args:
+            other: Aggregation specification to merge.
 
         Returns:
-            Total length of all object attributes.
+            Merged aggregation specification.
         """
-        return (
-            int(self.has_count)
-            + len(self.mean_cols)
-            + len(self.var_cols)
-            + len(self.cov_cols)
-        )
+        return AggrSpecs(*self.values(), *other.values())
 
 
-class Aggregates(tea_tasting.utils.ReprMixin):  # noqa: D101
-    count_: int | None
-    mean_: dict[str, float | int]
-    var_: dict[str, float | int]
-    cov_: dict[tuple[str, str], float | int]
-
+class Aggregate(tea_tasting.utils.ReprMixin):  # noqa: D101
     def __init__(
         self,
-        count_: int | None = None,
-        mean_: dict[str, float | int] = {},  # noqa: B006
-        var_: dict[str, float | int] = {},  # noqa: B006
-        cov_: dict[tuple[str, str], float | int] = {},  # noqa: B006
+        *,
+        count: int,
+        means: Mapping[str, float | int] | None = None,
+        vars: Mapping[str, float | int] | None = None,  # noqa: A002
+        covs: Mapping[tuple[str, str], float | int] | None = None,
     ) -> None:
-        """Aggregated statistics.
+        """Store statistics calculated from one consistent sample.
 
         Args:
-            count_: Sample size (number of observations).
-            mean_: Dictionary of sample means with variable names as keys.
-            var_: Dictionary of sample variances with variable names as keys.
-            cov_: Dictionary of sample covariances with pairs of variable names as keys.
+            count: Nonnegative sample size.
+            means: Sample means by column.
+            vars: Sample variances by column.
+            covs: Sample covariances by normalized column pair.
         """
-        self.count_ = count_
-        self.mean_ = mean_
-        self.var_ = var_
-        self.cov_ = {_sorted_tuple(*k): v for k, v in cov_.items()}
-
-    def with_zero_div(self) -> Aggregates:
-        """Return aggregates that do not raise an error on division by zero.
-
-        Division by zero returns:
-
-        - `inf` if numerator is greater than `0`,
-        - `nan` if numerator is equal to or less than `0`.
-        """
-        return Aggregates(
-            count_=None if self.count_ is None else tea_tasting.utils.Int(self.count_),
-            mean_={k: tea_tasting.utils.numeric(v) for k, v in self.mean_.items()},
-            var_={k: tea_tasting.utils.numeric(v) for k, v in self.var_.items()},
-            cov_={k: tea_tasting.utils.numeric(v) for k, v in self.cov_.items()},
+        self.count = tea_tasting.utils.check_scalar(count, "count", typ=int, ge=0)
+        self.means = {} if means is None else dict(means)
+        self.vars = {} if vars is None else dict(vars)
+        self.covs = (
+            {}
+            if covs is None
+            else {_sorted_tuple(*key): value for key, value in covs.items()}
         )
 
-    def count(self) -> int:
-        """Sample size (number of observations).
-
-        Returns:
-            Sample size (number of observations).
-        """
-        if self.count_ is None:
-            raise RuntimeError("Count is None.")
-        return self.count_
+    def with_zero_div(self) -> Aggregate:
+        """Return statistics that do not raise on numeric division by zero."""
+        return Aggregate(
+            count=tea_tasting.utils.Int(self.count),
+            means={k: tea_tasting.utils.numeric(v) for k, v in self.means.items()},
+            vars={k: tea_tasting.utils.numeric(v) for k, v in self.vars.items()},
+            covs={k: tea_tasting.utils.numeric(v) for k, v in self.covs.items()},
+        )
 
     def mean(self, name: str | None) -> float | int:
-        """Sample mean.
-
-        Assume the variable is a constant `1` if the variable name is `None`.
+        """Return a sample mean, treating `None` as the constant one.
 
         Args:
-            name: Variable name.
+            name: Column name, or `None` for the constant one.
 
         Returns:
             Sample mean.
         """
-        if name is None:
-            return 1
-        return self.mean_[name]
+        return 1 if name is None else self.means[name]
 
     def var(self, name: str | None) -> float | int:
-        """Sample variance.
-
-        Assume the variable is a constant if the variable name is `None`.
+        """Return a sample variance, treating `None` as a constant.
 
         Args:
-            name: Variable name.
+            name: Column name, or `None` for a constant.
 
         Returns:
             Sample variance.
         """
-        if name is None:
-            return 0
-        return self.var_[name]
+        return 0 if name is None else self.vars[name]
 
     def cov(self, left: str | None, right: str | None) -> float | int:
-        """Sample covariance.
-
-        Assume the variable is a constant if the variable name is `None`.
+        """Return a sample covariance, treating `None` as a constant.
 
         Args:
-            left: First variable name.
-            right: Second variable name.
+            left: First column name, or `None` for a constant.
+            right: Second column name, or `None` for a constant.
 
         Returns:
             Sample covariance.
         """
         if left is None or right is None:
             return 0
-        return self.cov_[_sorted_tuple(left, right)]
+        return self.covs[_sorted_tuple(left, right)]
 
-    def ratio_var(
-        self,
-        numer: str | None,
-        denom: str | None,
-    ) -> float | int:
-        """Sample variance of the ratio of two variables using the delta method.
+    def ratio_var(self, numer: str | None, denom: str | None) -> float | int:
+        """Return the delta-method sample variance of a ratio.
 
         Args:
-            numer: Numerator variable name.
-            denom: Denominator variable name.
+            numer: Numerator column name, or `None` for the constant one.
+            denom: Denominator column name, or `None` for the constant one.
 
         Returns:
-            Sample variance of the ratio of two variables.
+            Delta-method sample variance.
 
         References:
             - [Delta method](https://en.wikipedia.org/wiki/Delta_method).
@@ -205,91 +216,115 @@ class Aggregates(tea_tasting.utils.ReprMixin):  # noqa: D101
         right_numer: str | None,
         right_denom: str | None,
     ) -> float | int:
-        """Sample covariance of the ratios of variables using the delta method.
+        """Return the delta-method sample covariance of two ratios.
 
         Args:
-            left_numer: First numerator variable name.
-            left_denom: First denominator variable name.
-            right_numer: Second numerator variable name.
-            right_denom: Second denominator variable name.
+            left_numer: First ratio's numerator column name.
+            left_denom: First ratio's denominator column name.
+            right_numer: Second ratio's numerator column name.
+            right_denom: Second ratio's denominator column name.
 
         Returns:
-            Sample covariance of the ratios of variables.
+            Delta-method sample covariance.
 
         References:
             - [Delta method](https://en.wikipedia.org/wiki/Delta_method).
             - [Taylor expansions for the moments of functions of random variables](https://en.wikipedia.org/wiki/Taylor_expansions_for_the_moments_of_functions_of_random_variables).
         """
-        left_ratio_of_means = self.mean(left_numer) / self.mean(left_denom)
-        right_ratio_of_means = self.mean(right_numer) / self.mean(right_denom)
+        left_ratio = self.mean(left_numer) / self.mean(left_denom)
+        right_ratio = self.mean(right_numer) / self.mean(right_denom)
         return (
             self.cov(left_numer, right_numer)
-            - self.cov(left_numer, right_denom) * right_ratio_of_means
-            - self.cov(left_denom, right_numer) * left_ratio_of_means
-            + self.cov(left_denom, right_denom)
-                * left_ratio_of_means * right_ratio_of_means
+            - self.cov(left_numer, right_denom) * right_ratio
+            - self.cov(left_denom, right_numer) * left_ratio
+            + self.cov(left_denom, right_denom) * left_ratio * right_ratio
         ) / self.mean(left_denom) / self.mean(right_denom)
 
-    def __add__(self, other: Aggregates) -> Aggregates:
-        """Calculate the aggregated statistics of the concatenation of two samples.
-
-        Samples are assumed to be independent.
+    def __add__(self, other: Aggregate) -> Aggregate:
+        """Combine statistics from independent parts of the same sample.
 
         Args:
-            other: Aggregated statistics of the second sample.
+            other: Statistics from the other part of the sample.
 
         Returns:
-            Aggregated statistics of the concatenation of two samples.
+            Combined statistics.
         """
-        return Aggregates(
-            count_=self.count() + other.count() if self.count_ is not None else None,
-            mean_={col: _add_mean(self, other, col) for col in self.mean_},
-            var_={col: _add_var(self, other, col) for col in self.var_},
-            cov_={cols: _add_cov(self, other, cols) for cols in self.cov_},
+        return Aggregate(
+            count=self.count + other.count,
+            means={col: _add_mean(self, other, col) for col in self.means},
+            vars={col: _add_var(self, other, col) for col in self.vars},
+            covs={cols: _add_cov(self, other, cols) for cols in self.covs},
         )
 
 
-def _add_mean(left: Aggregates, right: Aggregates, col: str) -> float | int:
-    sum_ = left.count()*left.mean(col) + right.count()*right.mean(col)
-    count = left.count() + right.count()
-    return sum_ / count
+class Aggregates(Mapping[tuple[str, ...], Aggregate], tea_tasting.utils.ReprMixin):  # noqa: D101
+    def __init__(
+        self,
+        aggregates: Mapping[tuple[str, ...], Aggregate] | None = None,
+    ) -> None:
+        """Store aggregated samples by their complete-case columns.
 
-def _add_var(left: Aggregates, right: Aggregates, col: str) -> float | int:
-    left_n = left.count()
-    right_n = right.count()
-    total_n = left_n + right_n
-    diff_of_means = left.mean(col) - right.mean(col)
+        Args:
+            aggregates: Aggregated samples keyed by required non-null columns.
+        """
+        self.aggregates = {} if aggregates is None else dict(aggregates)
+
+    def __getitem__(self, key: tuple[str, ...]) -> Aggregate:
+        """Return one complete-case sample.
+
+        Args:
+            key: Complete-case sample columns.
+
+        Returns:
+            Aggregated statistics for the sample.
+        """
+        return self.aggregates[key]
+
+    def __iter__(self) -> Iterator[tuple[str, ...]]:
+        """Iterate over complete-case sample keys."""
+        return iter(self.aggregates)
+
+    def __len__(self) -> int:
+        """Return the number of complete-case samples."""
+        return len(self.aggregates)
+
+
+def _add_mean(left: Aggregate, right: Aggregate, col: str) -> float | int:
+    total = left.count + right.count
+    return (left.count*left.mean(col) + right.count*right.mean(col)) / total
+
+
+def _add_var(left: Aggregate, right: Aggregate, col: str) -> float | int:
+    total = left.count + right.count
+    diff = left.mean(col) - right.mean(col)
     return (
-        left.var(col) * (left_n - 1)
-        + right.var(col) * (right_n - 1)
-        + diff_of_means * diff_of_means * left_n * right_n / total_n
-    ) / (total_n - 1)
+        left.var(col) * (left.count - 1)
+        + right.var(col) * (right.count - 1)
+        + diff * diff * left.count * right.count / total
+    ) / (total - 1)
 
-def _add_cov(left: Aggregates, right: Aggregates, cols: tuple[str, str]) -> float | int:
-    left_n = left.count()
-    right_n = right.count()
-    total_n = left_n + right_n
-    diff_of_means0 = left.mean(cols[0]) - right.mean(cols[0])
-    diff_of_means1 = left.mean(cols[1]) - right.mean(cols[1])
+
+def _add_cov(
+    left: Aggregate,
+    right: Aggregate,
+    cols: tuple[str, str],
+) -> float | int:
+    total = left.count + right.count
+    left_diff = left.mean(cols[0]) - right.mean(cols[0])
+    right_diff = left.mean(cols[1]) - right.mean(cols[1])
     return (
-        left.cov(*cols) * (left_n - 1)
-        + right.cov(*cols) * (right_n - 1)
-        + diff_of_means0 * diff_of_means1 * left_n * right_n / total_n
-    ) / (total_n - 1)
+        left.cov(*cols) * (left.count - 1)
+        + right.cov(*cols) * (right.count - 1)
+        + left_diff * right_diff * left.count * right.count / total
+    ) / (total - 1)
 
 
-def _validate_aggr_cols(
-    mean_cols: Sequence[str],
-    var_cols: Sequence[str],
-    cov_cols: Sequence[tuple[str, str]],
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, str], ...]]:
-    mean_cols = tuple({*mean_cols})
-    var_cols = tuple({*var_cols})
-    cov_cols = tuple({_sorted_tuple(left, right) for left, right in cov_cols})
-    return mean_cols, var_cols, cov_cols
+def _validate_cols(cols: Iterable[str], name: str) -> tuple[str, ...]:
+    return tuple(sorted({
+        tea_tasting.utils.check_scalar(col, name, typ=str)
+        for col in cols
+    }))
 
 
 def _sorted_tuple(left: str, right: str) -> tuple[str, str]:
-    if right < left:
-        return right, left
-    return left, right
+    return (right, left) if right < left else (left, right)

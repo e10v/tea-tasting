@@ -20,6 +20,7 @@ import tea_tasting.utils
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+    from contextlib import AbstractContextManager
     from typing import Concatenate, Literal, Protocol
 
 
@@ -33,22 +34,10 @@ if TYPE_CHECKING:
         def update(self, __n: int, /) -> object:
             ...
 
-    class _ProgressContextLike(Protocol):
-        def __enter__(self) -> _ProgressLike:
-            ...
-
-        def __exit__(self, *args: object) -> object:
-            ...
-
     class TqdmLike(Protocol):
         """Progress factory compatible with `tqdm.tqdm`."""
 
-        def __call__(
-            self,
-            *args: object,
-            total: int,
-            **kwargs: object,
-        ) -> _ProgressContextLike:
+        def __call__(self, *, total: int) -> AbstractContextManager[_ProgressLike]:
             """Create a progress context manager."""
             ...
 
@@ -360,6 +349,124 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         return results
 
 
+    def solve_power(
+        self,
+        data: tea_tasting.data.Table,
+        parameter: Literal[
+            "power", "effect_size", "rel_effect_size", "n_obs"] = "rel_effect_size",
+    ) -> ExperimentPowerResult:
+        """Solve for a parameter of the power of a test.
+
+        Args:
+            data: Sample data.
+            parameter: Parameter name.
+
+        Returns:
+            Power analysis result.
+        """
+        tea_tasting.utils.check_scalar(
+            parameter,
+            "parameter",
+            in_={"power", "effect_size", "rel_effect_size", "n_obs"},
+        )
+        metric_specs = [
+            metric.aggr_spec
+            for metric in self.metrics.values()
+            if isinstance(metric, tea_tasting.metrics.PowerBaseAggregated)
+        ]
+
+        aggr_data = tea_tasting.data.read_aggregates(
+            data,
+            aggr_specs=tea_tasting.aggr.AggrSpecs(*metric_specs),
+        ) if metric_specs else tea_tasting.aggr.Aggregates()
+
+        result = ExperimentPowerResult()
+        for name, metric in self.metrics.items():
+            if isinstance(metric, tea_tasting.metrics.PowerBaseAggregated):
+                result |= {name: metric.solve_power(aggr_data, parameter=parameter)}
+            elif isinstance(metric, tea_tasting.metrics.PowerBase):
+                result |= {name: metric.solve_power(data, parameter=parameter)}
+
+        return result
+
+
+    def simulate(
+        self,
+        data: tea_tasting.data.Table | DataGenerator,
+        n_simulations: int = 10_000,
+        *,
+        rng: int | np.random.Generator | np.random.SeedSequence | None = None,
+        ratio: float = 1,
+        treat: Callable[[pa.Table], pa.Table] | None = None,
+        map_: MapLike = map,
+        batch_size: int = 1,
+        progress: TqdmLike | None = None,
+    ) -> SimulationResults:
+        """Simulate the experiment analysis multiple times.
+
+        Args:
+            data: Experimental data or a callable that generates the data.
+            n_simulations: Number of simulations.
+            rng: Pseudorandom number generator or seed.
+            ratio: Ratio of the number of users in treatment relative to control.
+            treat: Treatment function that takes a PyArrow Table as an input
+                and returns an updated PyArrow Table.
+            map_: Map-like function to run simulations.
+            batch_size: Number of simulations to run in each batch.
+            progress: Progress class or function, such as `tqdm.tqdm` or
+                `marimo.status.progress_bar`, that returns a context manager whose
+                `__enter__` method returns an object with an `update(n)` method.
+
+        Returns:
+            Simulation results.
+        """
+        tea_tasting.utils.check_scalar(n_simulations, "n_simulations", typ=int, gt=0)
+        tea_tasting.utils.check_scalar(batch_size, "batch_size", typ=int, gt=0)
+        tea_tasting.utils.auto_check(ratio, "ratio")
+        rng = tea_tasting.utils.auto_check(rng, "rng")
+
+        if not callable(data):
+            gran_cols: set[str] = set()
+            for metric in self.metrics.values():
+                if isinstance(metric, tea_tasting.metrics.MetricBaseAggregated):
+                    aggr_spec = metric.aggr_spec
+                    gran_cols |= (
+                        set(aggr_spec.mean_cols) |
+                        set(aggr_spec.var_cols) |
+                        set(itertools.chain.from_iterable(aggr_spec.cov_cols)) |
+                        set(aggr_spec.all_cols)
+                    )
+                elif isinstance(metric, tea_tasting.metrics.MetricBaseGranular):
+                    gran_cols |= set(metric.cols)
+                else:
+                    gran_cols = set()
+                    break
+            cols = tuple(gran_cols)
+            data: pa.Table = tea_tasting.data.read_granular(data, cols)
+            if self.variant in data.column_names:
+                data = data.drop_columns(self.variant)
+
+        sim_batch = functools.partial(
+            _simulate_batch,
+            experiment=self,
+            data=data,
+            ratio=ratio,
+            treat=treat,
+        )
+
+        rngs = np.random.default_rng(rng).spawn(n_simulations)
+        batches = itertools.batched(rngs, batch_size)
+        batch_results = map_(sim_batch, batches)
+        if progress is not None:
+            results = SimulationResults()
+            with progress(total=n_simulations) as progress_bar:
+                for batch_result in batch_results:
+                    results.extend(batch_result)
+                    progress_bar.update(len(batch_result))
+            return results
+        return SimulationResults(itertools.chain.from_iterable(batch_results))
+
+
     def _read_data(
         self,
         data: tea_tasting.data.Table | tea_tasting.data.AggregatesByVariant,
@@ -376,19 +483,19 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
                     )
             return data, None
 
-        aggr_cols = tea_tasting.aggr.AggrCols()
+        metric_specs = []
         gran_cols = set()
         for metric in self.metrics.values():
             if isinstance(metric, tea_tasting.metrics.MetricBaseAggregated):
-                aggr_cols |= metric.aggr_cols
+                metric_specs.append(metric.aggr_spec)
             if isinstance(metric, tea_tasting.metrics.MetricBaseGranular):
                 gran_cols |= set(metric.cols)
 
         aggregated_data = tea_tasting.data.read_aggregates(
             data,
-            aggr_cols=aggr_cols,
+            aggr_specs=tea_tasting.aggr.AggrSpecs(*metric_specs),
             variant=self.variant,
-        ) if len(aggr_cols) > 0 else None
+        ) if metric_specs else None
 
         granular_data = tea_tasting.data.read_granular(
             data,
@@ -411,7 +518,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             variants = granular_data.keys()
         else:
             variants = tea_tasting.data.read_variants(data, self.variant)  # ty:ignore[invalid-argument-type]
-        return sorted(variants)
+        return sorted(variants)  # ty: ignore[invalid-argument-type]
 
 
     def _get_variant_pairs(
@@ -447,138 +554,22 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             isinstance(metric, tea_tasting.metrics.MetricBaseAggregated)
             and aggregated_data is not None
         ):
-            return metric.analyze(aggregated_data, control, treatment)  # ty:ignore[invalid-return-type]
+            return metric.analyze(aggregated_data, control, treatment)
 
         if (
             isinstance(metric, tea_tasting.metrics.MetricBaseGranular)
             and granular_data is not None
         ):
-            return metric.analyze(granular_data, control, treatment)  # ty:ignore[invalid-return-type]
+            return metric.analyze(granular_data, control, treatment)
 
         return metric.analyze(data, control, treatment, self.variant)  # ty:ignore[invalid-argument-type]
-
-
-    def solve_power(
-        self,
-        data: tea_tasting.data.Table,
-        parameter: Literal[
-            "power", "effect_size", "rel_effect_size", "n_obs"] = "rel_effect_size",
-    ) -> ExperimentPowerResult:
-        """Solve for a parameter of the power of a test.
-
-        Args:
-            data: Sample data.
-            parameter: Parameter name.
-
-        Returns:
-            Power analysis result.
-        """
-        tea_tasting.utils.check_scalar(
-            parameter,
-            "parameter",
-            in_={"power", "effect_size", "rel_effect_size", "n_obs"},
-        )
-        aggr_cols = tea_tasting.aggr.AggrCols()
-        for metric in self.metrics.values():
-            if isinstance(metric, tea_tasting.metrics.PowerBaseAggregated):
-                aggr_cols |= metric.aggr_cols
-
-        aggr_data = tea_tasting.data.read_aggregates(
-            data,
-            aggr_cols=aggr_cols,
-        ) if len(aggr_cols) > 0 else tea_tasting.aggr.Aggregates()
-
-        result = ExperimentPowerResult()
-        for name, metric in self.metrics.items():
-            if isinstance(metric, tea_tasting.metrics.PowerBaseAggregated):
-                result |= {name: metric.solve_power(aggr_data, parameter=parameter)}  # ty:ignore[unsupported-operator]
-            elif isinstance(metric, tea_tasting.metrics.PowerBase):
-                result |= {name: metric.solve_power(data, parameter=parameter)}  # ty:ignore[unsupported-operator, invalid-argument-type]
-
-        return result
-
-
-    def simulate(
-        self,
-        data: tea_tasting.data.Table | DataGenerator,
-        n_simulations: int = 10_000,
-        *,
-        rng: int | np.random.Generator | np.random.SeedSequence | None = None,
-        ratio: float | int = 1,
-        treat: Callable[[pa.Table], pa.Table] | None = None,
-        map_: MapLike = map,
-        batch_size: int = 1,
-        progress: TqdmLike | None = None,
-    ) -> SimulationResults:
-        """Simulate the experiment analysis multiple times.
-
-        Args:
-            data: Experimental data or a callable that generates the data.
-            n_simulations: Number of simulations.
-            rng: Pseudorandom number generator or seed.
-            ratio: Ratio of the number of users in treatment relative to control.
-            treat: Treatment function that takes a PyArrow Table as an input
-                and returns an updated PyArrow Table.
-            map_: Map-like function to run simulations.
-            batch_size: Number of simulations to run in each batch.
-            progress: Progress class or function, such as `tqdm.tqdm` or
-                `marimo.status.progress_bar`, that returns a context manager whose
-                `__enter__` method returns an object with an `update(n)` method.
-
-        Returns:
-            Simulation results.
-        """
-        tea_tasting.utils.check_scalar(n_simulations, "n_simulations", typ=int, gt=0)
-        tea_tasting.utils.check_scalar(batch_size, "batch_size", typ=int, gt=0)
-        tea_tasting.utils.auto_check(ratio, "ratio")
-        rng = tea_tasting.utils.auto_check(rng, "rng")
-
-        if not callable(data):
-            gran_cols: set[str] = set()
-            for metric in self.metrics.values():
-                if isinstance(metric, tea_tasting.metrics.MetricBaseAggregated):
-                    aggr_cols = metric.aggr_cols
-                    gran_cols |= (
-                        set(aggr_cols.mean_cols) |
-                        set(aggr_cols.var_cols) |
-                        set(itertools.chain.from_iterable(aggr_cols.cov_cols))
-                    )
-                elif isinstance(metric, tea_tasting.metrics.MetricBaseGranular):
-                    gran_cols |= set(metric.cols)
-                else:
-                    gran_cols = set()
-                    break
-            cols = tuple(gran_cols)
-            data: pa.Table = tea_tasting.data.read_granular(data, cols)
-            if self.variant in data.column_names:
-                data = data.drop_columns(self.variant)
-
-        sim_batch = functools.partial(
-            _simulate_batch,
-            experiment=self,
-            data=data,
-            ratio=ratio,
-            treat=treat,
-        )
-
-        rngs = np.random.default_rng(rng).spawn(n_simulations)
-        batches = itertools.batched(rngs, batch_size)
-        batch_results = map_(sim_batch, batches)
-        if progress is not None:
-            results = SimulationResults()
-            with progress(total=n_simulations) as progress_bar:
-                for batch_result in batch_results:
-                    results.extend(batch_result)
-                    progress_bar.update(len(batch_result))
-            return results
-        return SimulationResults(itertools.chain.from_iterable(batch_results))
 
 
 def _simulate_batch(
     rngs: Iterable[np.random.Generator],
     experiment: Experiment,
     data: pa.Table | DataGenerator,
-    ratio: float | int,
+    ratio: float,
     treat: Callable[[pa.Table], pa.Table] | None,
 ) -> tuple[ExperimentResult, ...]:
     return tuple(
@@ -597,7 +588,7 @@ def _simulate_once(
     rng: np.random.Generator,
     experiment: Experiment,
     data: pa.Table | DataGenerator,
-    ratio: float | int,
+    ratio: float,
     treat: Callable[[pa.Table], pa.Table] | None,
 ) -> ExperimentResult:
     raw_data: (
@@ -631,8 +622,8 @@ def _simulate_once(
 
     if treat is not None:
         variant_array = table[experiment.variant]
-        contr_data = table.filter(pc.equal(variant_array, pa.scalar(0)))  # ty:ignore[unresolved-attribute]
-        treat_data = treat(table.filter(pc.equal(variant_array, pa.scalar(1))))  # ty:ignore[unresolved-attribute]
+        contr_data = table.filter(pc.equal(variant_array, pa.scalar(0)))  # ty:ignore[missing-attribute]
+        treat_data = treat(table.filter(pc.equal(variant_array, pa.scalar(1))))  # ty:ignore[missing-attribute]
         if not contr_data.schema.equals(treat_data.schema):
             schema = pa.unify_schemas(
                 [contr_data.schema, treat_data.schema],

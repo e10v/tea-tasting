@@ -20,6 +20,20 @@ if TYPE_CHECKING:
     from typing import Literal
 
 
+@pytest.fixture
+def dicts_repr() -> tea_tasting.utils.display.DictsReprMixin:
+    class DictsRepr(tea_tasting.utils.display.DictsReprMixin):
+        default_keys = ("name", "a", "b")
+        default_text_keys = ("name",)
+        def to_dicts(self) -> tuple[dict[str, object], ...]:
+            return (
+                {"name": "x", "a": 0.12345, "b": 0.23456},
+                {"name": "yy", "a": 0.34567, "b": 0.45678},
+                {"name": "zzz", "a": 0.56789, "b": 0.67890},
+            )
+    return DictsRepr()
+
+
 def test_format_num() -> None:
     assert tea_tasting.utils.display.format_num(1.2345) == "1.23"
     assert tea_tasting.utils.display.format_num(0.9999) == "1.00"
@@ -62,19 +76,6 @@ def test_get_and_format_num() -> None:
     )
     assert tea_tasting.utils.display.get_and_format_num(data, "power") == "88%"
 
-
-@pytest.fixture
-def dicts_repr() -> tea_tasting.utils.display.DictsReprMixin:
-    class DictsRepr(tea_tasting.utils.display.DictsReprMixin):
-        default_keys = ("name", "a", "b")
-        default_text_keys = ("name",)
-        def to_dicts(self) -> tuple[dict[str, object], ...]:
-            return (
-                {"name": "x", "a": 0.12345, "b": 0.23456},
-                {"name": "yy", "a": 0.34567, "b": 0.45678},
-                {"name": "zzz", "a": 0.56789, "b": 0.67890},
-            )
-    return DictsRepr()
 
 def test_dicts_repr_mixin_to_arrow(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
@@ -127,29 +128,6 @@ def test_dicts_repr_mixin_to_pretty_dicts_max_rows(
         {"name": "zzz", "a": "0.568", "b": "0.679"},
     ]
 
-def test_dicts_repr_mixin_with_defaults(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
-) -> None:
-    new_dicts_repr = dicts_repr.with_defaults(
-        keys=("c", "d"),
-        max_rows=42,
-        align="left",
-    )
-    assert new_dicts_repr.default_keys == ("c", "d")
-    assert new_dicts_repr.default_text_keys == ("name",)
-    assert new_dicts_repr.default_max_rows == 42
-    assert new_dicts_repr.default_align == "left"
-
-def test_dicts_repr_mixin_with_keys(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
-) -> None:
-    assert dicts_repr.with_keys(("c", "d")).default_keys == ("c", "d")
-
-def test_dicts_repr_mixin_with_max_rows(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
-) -> None:
-    assert dicts_repr.with_max_rows(42).default_max_rows == 42
-
 def test_dicts_repr_mixin_to_string(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
 ) -> None:
@@ -186,32 +164,6 @@ def test_dicts_repr_mixin_to_string_markdown(
         | x    | 0.123 | 0.235 |
         | yy   | 0.346 | 0.457 |
         | zzz  | 0.568 | 0.679 |""")
-
-
-def test_dicts_repr_mixin_to_markdown(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
-) -> None:
-    assert dicts_repr.to_markdown() == textwrap.dedent("""\
-        | name |     a |     b |
-        | :--- | ----: | ----: |
-        | x    | 0.123 | 0.235 |
-        | yy   | 0.346 | 0.457 |
-        | zzz  | 0.568 | 0.679 |""")
-
-
-def test_dicts_repr_mixin_to_markdown_align_left_and_max_rows(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
-) -> None:
-    assert dicts_repr.to_markdown(
-        align="left",
-        max_rows=2,
-    ) == textwrap.dedent("""\
-        | name | a     | b     |
-        | :--- | :---- | :---- |
-        | x    | 0.123 | 0.235 |
-        | …    | …     | …     |
-        | zzz  | 0.568 | 0.679 |""")
-
 
 def test_dicts_repr_mixin_to_string_markdown_align_left(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
@@ -263,6 +215,30 @@ def test_dicts_repr_mixin_to_string_markdown_escape() -> None:
         | na\\|me       |  val |
         | :----------- | ---: |
         | a\\|b\\\\c<br>d | x\\|y |""")
+
+def test_dicts_repr_mixin_to_markdown(
+    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
+) -> None:
+    assert dicts_repr.to_markdown() == textwrap.dedent("""\
+        | name |     a |     b |
+        | :--- | ----: | ----: |
+        | x    | 0.123 | 0.235 |
+        | yy   | 0.346 | 0.457 |
+        | zzz  | 0.568 | 0.679 |""")
+
+def test_dicts_repr_mixin_to_markdown_align_left_and_max_rows(
+    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
+) -> None:
+    assert dicts_repr.to_markdown(
+        align="left",
+        max_rows=2,
+    ) == textwrap.dedent("""\
+        | name | a     | b     |
+        | :--- | :---- | :---- |
+        | x    | 0.123 | 0.235 |
+        | …    | …     | …     |
+        | zzz  | 0.568 | 0.679 |""")
+
 
 def test_dicts_repr_mixin_to_html(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
@@ -334,6 +310,30 @@ def test_dicts_repr_mixin_to_html_indent(
                 </tr>
             </tbody>
         </table>""")
+
+
+def test_dicts_repr_mixin_with_defaults(
+    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
+) -> None:
+    new_dicts_repr = dicts_repr.with_defaults(
+        keys=("c", "d"),
+        max_rows=42,
+        align="left",
+    )
+    assert new_dicts_repr.default_keys == ("c", "d")
+    assert new_dicts_repr.default_text_keys == ("name",)
+    assert new_dicts_repr.default_max_rows == 42
+    assert new_dicts_repr.default_align == "left"
+
+def test_dicts_repr_mixin_with_keys(
+    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
+) -> None:
+    assert dicts_repr.with_keys(("c", "d")).default_keys == ("c", "d")
+
+def test_dicts_repr_mixin_with_max_rows(
+    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
+) -> None:
+    assert dicts_repr.with_max_rows(42).default_max_rows == 42
 
 def test_dicts_repr_mixin_mime_marimo(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
@@ -436,8 +436,19 @@ def test_repr_mixin_repr_obj() -> None:
 
 def test_repr_mixin_repr_pos() -> None:
     class Pos(tea_tasting.utils.display.ReprMixin):
-        def __init__(self, *args: int) -> None:
+        def __init__(
+            self,
+            a: int,
+            /,
+            b: int,
+            *args: int,
+            c: str,
+            **kwargs: object,
+        ) -> None:
+            self.a = a
+            self.b = b
             self.args = args
-    pos = Pos(1, 2, 3)
-    with pytest.raises(RuntimeError):
-        repr(pos)
+            self.c = c
+            self.kwargs = kwargs
+    pos = Pos(1, 2, 3, 4, c="c", ignored=True)
+    assert repr(pos) == "Pos(1, 2, 3, 4, c='c')"

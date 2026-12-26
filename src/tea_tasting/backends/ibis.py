@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, overload
 
+import tea_tasting.aggr
 from tea_tasting.backends.base import (
     _COUNT,
     _COV,
@@ -22,11 +23,9 @@ if TYPE_CHECKING:
     import ibis.expr.types
     import pyarrow as pa
 
-    import tea_tasting.aggr  # noqa: TC004
 
-
-_CENTERED_SQUARE = "__centered_square__{}__"
-_CENTERED_PRODUCT = "__centered_product__{}__{}__"
+_CENTERED_SQUARE = "__centered_square__{}__{}__"
+_CENTERED_PRODUCT = "__centered_product__{}__{}__{}__"
 
 
 class IbisTable(BaseTable):  # noqa: D101
@@ -69,6 +68,24 @@ class IbisTable(BaseTable):  # noqa: D101
         self.has_cov = has_cov
         self.chunk_size = chunk_size
 
+    def drop_nulls(self, *cols: str) -> IbisTable:
+        """Return a lazy table with nulls removed from the selected columns.
+
+        Args:
+            *cols: Columns that must be non-null. If empty, keep all rows.
+
+        Returns:
+            Filtered Ibis table adapter with the same backend options.
+        """
+        if not cols:
+            return self
+        return IbisTable(
+            self.data.filter(*(self.data[col].notnull() for col in cols)),
+            has_var=self.has_var,
+            has_cov=self.has_cov,
+            chunk_size=self.chunk_size,
+        )
+
     def select(self, *cols: str) -> pa.Table:
         """Select columns and return data as a PyArrow Table.
 
@@ -107,17 +124,17 @@ class IbisTable(BaseTable):  # noqa: D101
 
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> tea_tasting.aggr.Aggregates:
         """Aggregate table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics.
         """
-        return _aggregate(self, aggr_cols)
+        return _aggregate(self, aggr_specs)
 
 
 class IbisTableGroupBy(BaseTableGroupBy):  # noqa: D101
@@ -137,23 +154,23 @@ class IbisTableGroupBy(BaseTableGroupBy):  # noqa: D101
 
     def aggregate(
         self,
-        aggr_cols: tea_tasting.aggr.AggrCols,
+        aggr_specs: tea_tasting.aggr.AggrSpecs,
     ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
         """Aggregate grouped table data.
 
         Args:
-            aggr_cols: Columns to be aggregated.
+            aggr_specs: Aggregation specifications.
 
         Returns:
             Aggregated statistics by group value.
         """
-        return _aggregate(self.ibis_table, aggr_cols, self.by)
+        return _aggregate(self.ibis_table, aggr_specs, self.by)
 
 
 @overload
 def _aggregate(
     ibis_table: IbisTable,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: None = None,
 ) -> tea_tasting.aggr.Aggregates:
     ...
@@ -161,142 +178,163 @@ def _aggregate(
 @overload
 def _aggregate(
     ibis_table: IbisTable,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     ...
 
 def _aggregate(
     ibis_table: IbisTable,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str | None = None,
 ) -> tea_tasting.aggr.Aggregates | dict[Hashable, tea_tasting.aggr.Aggregates]:
     data = ibis_table.data
-    fallback_var_cols = () if ibis_table.has_var else aggr_cols.var_cols
-    fallback_cov_cols = () if ibis_table.has_cov else aggr_cols.cov_cols
-    if len(fallback_var_cols) > 0 or len(fallback_cov_cols) > 0:
+    if (
+        (not ibis_table.has_var and any(spec.var_cols for spec in aggr_specs.values()))
+        or (
+            not ibis_table.has_cov
+            and any(spec.cov_cols for spec in aggr_specs.values())
+        )
+    ):
         data = _add_centered_product_cols(
             data=data,
-            aggr_cols=aggr_cols,
+            aggr_specs=aggr_specs,
             group_col=group_col,
-            var_cols=fallback_var_cols,
-            cov_cols=fallback_cov_cols,
+            has_var=ibis_table.has_var,
+            has_cov=ibis_table.has_cov,
         )
 
     exprs = _aggr_exprs(
         data,
-        aggr_cols,
+        aggr_specs,
         has_var=ibis_table.has_var,
         has_cov=ibis_table.has_cov,
     )
     grouped_data = data.group_by(group_col) if group_col is not None else data
-    result = grouped_data.aggregate(exprs).to_pyarrow().to_pylist()  # ty:ignore[invalid-argument-type]
-    return _get_aggregates(result, aggr_cols, group_col)
+    result_table = grouped_data.aggregate(exprs)  # ty:ignore[invalid-argument-type]
+    result = result_table.to_pyarrow().to_pylist()
+    return _get_aggregates(result, aggr_specs, group_col)
 
 
 def _add_centered_product_cols(
     data: ibis.expr.types.Table,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     group_col: str | None,
     *,
-    var_cols: tuple[str, ...],
-    cov_cols: tuple[tuple[str, str], ...],
+    has_var: bool,
+    has_cov: bool,
 ) -> ibis.expr.types.Table:
-    import ibis  # noqa: PLC0415
-
-    null = ibis.null()
-    keep_cols = set(aggr_cols.mean_cols)
-    if len(var_cols) == 0:
-        keep_cols.update(aggr_cols.var_cols)
-    if len(cov_cols) == 0:
-        keep_cols.update(col for cols in aggr_cols.cov_cols for col in cols)
+    keep_cols = {
+        col
+        for spec in aggr_specs.values()
+        for col in (
+            *spec.mean_cols,
+            *spec.var_cols,
+            *(col for pair in spec.cov_cols for col in pair),
+            *spec.all_cols,
+        )
+    }
     if group_col is not None:
         keep_cols.add(group_col)
 
-    exprs: list[ibis.expr.types.Value] = [data[col] for col in keep_cols]
-    for col in var_cols:
-        col_expr = data[col].cast("float")
-        centered_col_expr = col_expr - _mean_over(data, col_expr, group_col)
-        exprs.append(
-            (centered_col_expr * centered_col_expr)
-                .name(_CENTERED_SQUARE.format(col)),
-        )
+    exprs: list[ibis.expr.types.Value] = [data[col] for col in sorted(keep_cols)]
+    for index, spec in enumerate(aggr_specs.values()):
+        condition = _condition(data, spec)
+        if not has_var:
+            for col in spec.var_cols:
+                valid_col = _if_valid(condition, data[col].cast("float"))
+                centered_col = valid_col - _mean_over(data, valid_col, group_col)
+                exprs.append(
+                    (centered_col * centered_col).name(
+                        _CENTERED_SQUARE.format(index, col),
+                    ),
+                )
 
-    for left, right in cov_cols:
-        valid = data[left].notnull() & data[right].notnull()
-        left_expr = data[left].cast("float")
-        right_expr = data[right].cast("float")
-        centered_left = (
-            left_expr - _mean_over(data, valid.ifelse(left_expr, null), group_col)
-        )
-        centered_right = (
-            right_expr - _mean_over(data, valid.ifelse(right_expr, null), group_col)
-        )
-        exprs.append(
-            (centered_left * centered_right)
-                .name(_CENTERED_PRODUCT.format(left, right)),
-        )
+        if not has_cov:
+            for left, right in spec.cov_cols:
+                valid_left = _if_valid(condition, data[left].cast("float"))
+                valid_right = _if_valid(condition, data[right].cast("float"))
+                centered_left = valid_left - _mean_over(data, valid_left, group_col)
+                centered_right = valid_right - _mean_over(data, valid_right, group_col)
+                exprs.append(
+                    (centered_left * centered_right).name(
+                        _CENTERED_PRODUCT.format(index, left, right),
+                    ),
+                )
     return data.select(*exprs)
 
 
 def _aggr_exprs(
     data: ibis.expr.types.Table,
-    aggr_cols: tea_tasting.aggr.AggrCols,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
     *,
     has_var: bool,
     has_cov: bool,
 ) -> list[ibis.expr.types.Value]:
     exprs: list[ibis.expr.types.Value] = []
-    if aggr_cols.has_count:
-        exprs.append(data.count().name(_COUNT))
-    exprs.extend(
-        data[col].cast("float").mean().name(_MEAN.format(col))
-        for col in aggr_cols.mean_cols
-    )
-    exprs.extend(
-        _sample_var(data, col, has_var=has_var).name(_VAR.format(col))
-        for col in aggr_cols.var_cols
-    )
-    exprs.extend(
-        _sample_cov(data, left, right, has_cov=has_cov).name(_COV.format(left, right))
-        for left, right in aggr_cols.cov_cols
-    )
+    for index, spec in enumerate(aggr_specs.values()):
+        condition = _condition(data, spec)
+        exprs.append(
+            (data.count() if condition is None else data.count(where=condition))
+                .name(_COUNT.format(index)),
+        )
+        exprs.extend(
+            _if_valid(condition, data[col].cast("float")).mean().name(
+                _MEAN.format(index, col),
+            )
+            for col in spec.mean_cols
+        )
+        exprs.extend(
+            _sample_var(
+                data,
+                index,
+                col,
+                condition,
+                has_var=has_var,
+            ).name(_VAR.format(index, col))
+            for col in spec.var_cols
+        )
+        exprs.extend(
+            _sample_cov(
+                data,
+                index,
+                left,
+                right,
+                condition,
+                has_cov=has_cov,
+            ).name(_COV.format(index, left, right))
+            for left, right in spec.cov_cols
+        )
     return exprs
-
-
-def _mean_over(
-    data: ibis.expr.types.Table,
-    expr: ibis.expr.types.Value,
-    group_col: str | None,
-) -> ibis.expr.types.Value:
-    import ibis  # noqa: PLC0415
-
-    return expr.mean().over(ibis.window(  # ty:ignore[unresolved-attribute]
-        group_by=data[group_col] if group_col is not None else None,
-    ))
 
 
 def _sample_var(
     data: ibis.expr.types.Table,
+    index: int,
     col: str,
+    condition: ibis.expr.types.BooleanValue | None,
     *,
     has_var: bool,
 ) -> ibis.expr.types.Value:
     if has_var:
-        return data[col].cast("float").var(how="sample")
-    return _fallback_sample_aggr(data[_CENTERED_SQUARE.format(col)])
+        return _if_valid(condition, data[col].cast("float")).var(how="sample")
+    return _fallback_sample_aggr(data[_CENTERED_SQUARE.format(index, col)])
 
 
 def _sample_cov(
     data: ibis.expr.types.Table,
+    index: int,
     left: str,
     right: str,
+    condition: ibis.expr.types.BooleanValue | None,
     *,
     has_cov: bool,
 ) -> ibis.expr.types.Value:
     if has_cov:
-        return data[left].cast("float").cov(data[right].cast("float"), how="sample")
-    return _fallback_sample_aggr(data[_CENTERED_PRODUCT.format(left, right)])
+        left_expr = _if_valid(condition, data[left].cast("float"))
+        right_expr = _if_valid(condition, data[right].cast("float"))
+        return left_expr.cov(right_expr, how="sample")
+    return _fallback_sample_aggr(data[_CENTERED_PRODUCT.format(index, left, right)])
 
 
 def _fallback_sample_aggr(
@@ -306,3 +344,37 @@ def _fallback_sample_aggr(
 
     count = product_expr.count()
     return (count > 1).ifelse(product_expr.sum() / (count - 1), ibis.null())  # ty:ignore[unsupported-operator]
+
+
+def _mean_over(
+    data: ibis.expr.types.Table,
+    expr: ibis.expr.types.NumericValue,
+    group_col: str | None,
+) -> ibis.expr.types.NumericValue:
+    import ibis  # noqa: PLC0415
+
+    return expr.mean().over(ibis.window(  # ty:ignore[missing-attribute]
+        group_by=data[group_col] if group_col is not None else None,
+    ))
+
+
+def _condition(
+    data: ibis.expr.types.Table,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
+) -> ibis.expr.types.BooleanValue | None:
+    condition = None
+    for col in aggr_spec.all_cols:
+        predicate = data[col].notnull()
+        condition = predicate if condition is None else condition & predicate
+    return condition
+
+
+def _if_valid(
+    condition: ibis.expr.types.BooleanValue | None,
+    expr: ibis.expr.types.NumericValue,
+) -> ibis.expr.types.NumericColumn:
+    import ibis  # noqa: PLC0415
+
+    if condition is None:
+        return expr  # ty: ignore[invalid-explicit-return]
+    return condition.ifelse(expr, ibis.null())  # ty: ignore[invalid-explicit-return]
