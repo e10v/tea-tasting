@@ -49,14 +49,14 @@ def test_narwhals_frame_drop_nulls_preserves_options(
     data_arrow: pa.Table,
 ) -> None:
     frame = nw.from_native(data_narwhals).with_columns(
-        nw.when(nw.col("user") >= 2).then(nw.col("sessions")).alias("sessions"),
+        nw.when(nw.col("user") != 2).then(nw.col("sessions")).alias("sessions"),
     )
     adapter = tea_tasting.backends.narwhals.NarwhalsFrame(frame, cov="none")
     filtered = adapter.drop_nulls("sessions", "orders")
 
     assert filtered.cov == "none"
     result = filtered.select()
-    expected = data_arrow.filter(pc.greater_equal(data_arrow["user"], 2))
+    expected = data_arrow.filter(pc.not_equal(data_arrow["user"], 2))
     assert result.sort_by("user").to_pylist() == expected.sort_by("user").to_pylist()
     assert adapter.select().num_rows == data_arrow.num_rows
 

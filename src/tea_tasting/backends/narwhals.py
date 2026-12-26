@@ -108,7 +108,7 @@ class NarwhalsFrame(BaseTable):  # noqa: D101
             Selected data.
         """
         frame = self._frame.select(*cols) if len(cols) > 0 else self._frame
-        return frame.collect().to_arrow()
+        return nw.maybe_reset_index(frame.collect()).to_arrow()
 
     def select_col_unique(self, col: str) -> list[Hashable]:
         """Select unique column values.
