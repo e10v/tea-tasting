@@ -9,11 +9,13 @@ import pyarrow.compute as pc
 import pytest
 
 import tea_tasting.aggr
+import tea_tasting.config
 import tea_tasting.data
 import tea_tasting.datasets
 import tea_tasting.experiment
 import tea_tasting.metrics
 import tea_tasting.utils
+from tests.backends._helpers import _track_fetches
 
 
 if TYPE_CHECKING:
@@ -189,6 +191,14 @@ def data_arrow_multi(data_arrow: pa.Table) -> pa.Table:
             pa.array([2] * data2.num_rows),
         ),
     ))
+
+@pytest.fixture
+def data_with_nulls() -> pa.Table:
+    return pa.table({
+        "variant": [0, 0, 1, 1],
+        "sessions": [1, 3, 5, None],
+        "orders": [None, 1, 2, 4],
+    })
 
 @pytest.fixture
 def aggrs_by_variant(data_arrow: pa.Table) -> tea_tasting.data.AggregatesByVariant:
@@ -402,6 +412,17 @@ def test_experiment_analyze_aggr(
     assert experiment.analyze(data) == tea_tasting.experiment.ExperimentResult(
         avg_orders=ref_result["avg_orders"])
 
+def test_experiment_analyze_aggr_nulls(
+    aggregated_experiment: tea_tasting.experiment.Experiment,
+    data_with_nulls: pa.Table,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _track_fetches("narwhals_arrow", monkeypatch)
+    result = aggregated_experiment.analyze(data_with_nulls, aggr_nulls="complete_cases")
+    assert len(calls) == 1
+    assert result["avg_sessions"] == _MetricResultTuple(2, 5, 3)
+    assert result["avg_orders"] == _MetricResultTuple(1, 3, 2)
+
 def test_experiment_analyze_gran(
     data: tea_tasting.data.Table,
     ref_result: tea_tasting.experiment.ExperimentResult,
@@ -497,6 +518,16 @@ def test_experiment_solve_power(data_arrow: pa.Table) -> None:
             {"power": 0.9, "effect_size": 2, "rel_effect_size": 0.1, "n_obs": 20_000},
         )),
     })
+
+def test_experiment_solve_power_aggr_nulls(
+    aggregated_experiment: tea_tasting.experiment.Experiment,
+    data_with_nulls: pa.Table,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _track_fetches("narwhals_arrow", monkeypatch)
+    with tea_tasting.config.config_context(aggr_nulls="complete_cases"):
+        aggregated_experiment.solve_power(data_with_nulls, aggr_nulls="auto")
+    assert len(calls) == 2
 
 
 def test_experiment_simulate_default(

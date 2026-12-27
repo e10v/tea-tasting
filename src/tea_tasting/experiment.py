@@ -288,6 +288,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         control: Hashable | None = None,
         *,
         all_variants: Literal[False] = False,
+        aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
     ) -> ExperimentResult:
         ...
 
@@ -298,6 +299,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         control: Hashable | None = None,
         *,
         all_variants: Literal[True],
+        aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
     ) -> ExperimentResults:
         ...
 
@@ -307,6 +309,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         control: Hashable | None = None,
         *,
         all_variants: bool = False,
+        aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
     ) -> ExperimentResult | ExperimentResults:
         """Analyze the experiment.
 
@@ -316,12 +319,18 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
                 is used as a control.
             all_variants: If `True`, analyze all pairs of variants. Otherwise,
                 analyze only one pair of variants.
+            aggr_nulls: How to handle nulls in aggregation queries. With `"auto"`,
+                samples with nulls may require a second query. Use
+                `"complete_cases"` to exclude incomplete rows per sample in one
+                query. Use `"assume_no_nulls"` to skip checks only when all required
+                values are present.
+                If `None`, use the global setting (default `"auto"`).
 
         Returns:
             Experiment result.
         """
         tea_tasting.utils.check_scalar(all_variants, "all_variants", typ=bool)
-        aggregated_data, granular_data = self._read_data(data)
+        aggregated_data, granular_data = self._read_data(data, aggr_nulls)
         variants = self._read_variants(data, aggregated_data, granular_data)
         variant_pairs = self._get_variant_pairs(variants, control)
 
@@ -355,12 +364,20 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         data: tea_tasting.data.Table,
         parameter: Literal[
             "power", "effect_size", "rel_effect_size", "n_obs"] = "rel_effect_size",
+        *,
+        aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
     ) -> ExperimentPowerResult:
         """Solve for a parameter of the power of a test.
 
         Args:
             data: Sample data.
             parameter: Parameter name.
+            aggr_nulls: How to handle nulls in aggregation queries. With `"auto"`,
+                samples with nulls may require a second query. Use
+                `"complete_cases"` to exclude incomplete rows per sample in one
+                query. Use `"assume_no_nulls"` to skip checks only when all required
+                values are present.
+                If `None`, use the global setting (default `"auto"`).
 
         Returns:
             Power analysis result.
@@ -379,6 +396,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         aggr_data = tea_tasting.data.read_aggregates(
             data,
             aggr_specs=tea_tasting.aggr.AggrSpecs(*metric_specs),
+            aggr_nulls=aggr_nulls,
         ) if metric_specs else tea_tasting.aggr.Aggregates()
 
         result = ExperimentPowerResult()
@@ -476,6 +494,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
     def _read_data(
         self,
         data: tea_tasting.data.Table | tea_tasting.data.AggregatesByVariant,
+        aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None,
     ) -> tuple[
         tea_tasting.data.AggregatesByVariant | None,
         tea_tasting.data.TablesByVariant | None,
@@ -501,6 +520,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             data,
             aggr_specs=tea_tasting.aggr.AggrSpecs(*metric_specs),
             variant=self.variant,
+            aggr_nulls=aggr_nulls,
         ) if metric_specs else None
 
         granular_data = tea_tasting.data.read_granular(
