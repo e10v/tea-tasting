@@ -515,6 +515,11 @@ class RatioOfMeans(  # noqa: D101
         treat_var: float,
         treat_count: int,
     ) -> MeanResult:
+        if self.equal_var:
+            contr_var = treat_var = (
+                (contr_count - 1)*contr_var + (treat_count - 1)*treat_var
+            ) / (contr_count + treat_count - 2)
+
         distr, _, scale = self._distr_and_scale(
             contr_var=contr_var,
             contr_count=contr_count,
@@ -664,21 +669,16 @@ class RatioOfMeans(  # noqa: D101
         treat_count: float,
         effect_size: float | None = None,
     ) -> tuple[scipy.stats.rv_frozen, scipy.stats.rv_frozen | None, float]:
-        if self.equal_var:
-            pooled_var = (
-                (contr_count - 1)*contr_var + (treat_count - 1)*treat_var
-            ) / (contr_count + treat_count - 2)
-            scale = math.sqrt(pooled_var/contr_count + pooled_var/treat_count)
-        else:
-            scale = math.sqrt(contr_var/contr_count + treat_var/treat_count)
+        contr_mean_var = contr_var / contr_count
+        treat_mean_var = treat_var / treat_count
+        diff_var = contr_mean_var + treat_mean_var
+        scale = math.sqrt(diff_var)
 
         if self.use_t:
             if self.equal_var:
                 df = contr_count + treat_count - 2
             else:
-                contr_mean_var = contr_var / contr_count
-                treat_mean_var = treat_var / treat_count
-                df = (contr_mean_var + treat_mean_var)**2 / (
+                df = diff_var**2 / (
                     contr_mean_var**2 / (contr_count - 1)
                     + treat_mean_var**2 / (treat_count - 1)
                 )
