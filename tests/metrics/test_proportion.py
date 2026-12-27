@@ -45,7 +45,6 @@ def test_proportion_init_default() -> None:
     assert metric.column == "a"
     assert metric.method == "auto"
     assert metric.alternative == "two-sided"
-    assert metric.confidence_level == tea_tasting.config.get_config("confidence_level")
     assert metric.correction == tea_tasting.config.get_config("correction")
     assert metric.equal_var is True
 
@@ -54,21 +53,18 @@ def test_proportion_init_custom() -> None:
         "b",
         method="norm",
         alternative="greater",
-        confidence_level=0.8,
         correction=False,
         equal_var=True,
     )
     assert metric.column == "b"
     assert metric.method == "norm"
     assert metric.alternative == "greater"
-    assert metric.confidence_level == 0.8
     assert metric.correction is False
     assert metric.equal_var is True
 
 def test_proportion_init_config() -> None:
     with tea_tasting.config.config_context(
         alternative="less",
-        confidence_level=0.8,
         correction=False,
         equal_var=False,
     ):
@@ -76,7 +72,6 @@ def test_proportion_init_config() -> None:
     assert metric.column == "a"
     assert metric.method == "auto"
     assert metric.alternative == "less"
-    assert metric.confidence_level == 0.8
     assert metric.correction is False
     assert metric.equal_var is True
 
@@ -115,17 +110,12 @@ def test_proportion_analyze_auto() -> None:
         metric.analyze(data, 0, 1, variant="variant")
         mock.assert_called_once()
 
-    with unittest.mock.patch("scipy.stats.barnard_exact") as mock:
-        data = append_has_order(tea_tasting.datasets.make_users_data(
-            rng=42,
-            n_users=tea_tasting.metrics.proportion._MAX_EXACT_THRESHOLD,
-        ))
-        result = metric.analyze(data, 0, 1, variant="variant")
-        mock.assert_not_called()
-        assert not math.isnan(result.effect_size_ci_lower)
-        assert not math.isnan(result.effect_size_ci_upper)
-        assert not math.isnan(result.rel_effect_size_ci_lower)
-        assert not math.isnan(result.rel_effect_size_ci_upper)
+    data = append_has_order(tea_tasting.datasets.make_users_data(
+        rng=42,
+        n_users=tea_tasting.metrics.proportion._MAX_EXACT_THRESHOLD,
+    ))
+    result = metric.analyze(data, 0, 1, variant="variant")
+    assert result.pvalue == pytest.approx(0.06929396667512468)
 
 
 def test_proportion_analyze_barnard(
@@ -133,14 +123,6 @@ def test_proportion_analyze_barnard(
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="barnard")
     result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    assert result.control == pytest.approx(0.3584905660377358)
-    assert result.treatment == pytest.approx(0.2765957446808511)
-    assert result.effect_size == pytest.approx(-0.08189482135688475)
-    assert math.isnan(result.effect_size_ci_lower)
-    assert math.isnan(result.effect_size_ci_upper)
-    assert result.rel_effect_size == pytest.approx(-0.22844344904815217)
-    assert math.isnan(result.rel_effect_size_ci_lower)
-    assert math.isnan(result.rel_effect_size_ci_upper)
     assert result.pvalue == pytest.approx(0.530637102766593)
 
 def test_proportion_analyze_barnard_less_pooled(
@@ -223,11 +205,13 @@ def test_proportion_analyze_norm(
 ) -> None:
     metric = tea_tasting.metrics.proportion.Proportion("has_order", method="norm")
     result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    assert result.effect_size_ci_lower == pytest.approx(-0.2851524037206986)
-    assert result.effect_size_ci_upper == pytest.approx(0.12136276100692911)
-    assert result.rel_effect_size_ci_lower == pytest.approx(-0.5884358933441386)
-    assert result.rel_effect_size_ci_upper == pytest.approx(0.44643204227351263)
-    assert result.pvalue == pytest.approx(0.5083165530405196)
+    assert result._asdict() == pytest.approx({
+        "control": 0.3584905660377358,
+        "treatment": 0.2765957446808511,
+        "effect_size": -0.08189482135688475,
+        "rel_effect_size": -0.22844344904815217,
+        "pvalue": 0.5083165530405196,
+    })
 
 def test_proportion_analyze_norm_unpooled(
     aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
@@ -235,10 +219,6 @@ def test_proportion_analyze_norm_unpooled(
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", equal_var=False)
     result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    assert result.effect_size_ci_lower == pytest.approx(-0.28368859581157896)
-    assert result.effect_size_ci_upper == pytest.approx(0.11989895309780946)
-    assert result.rel_effect_size_ci_lower == pytest.approx(-0.5939973223152473)
-    assert result.rel_effect_size_ci_upper == pytest.approx(0.46624528367997886)
     assert result.pvalue == pytest.approx(0.5049066155125612)
 
 def test_proportion_analyze_norm_greater(
@@ -247,10 +227,6 @@ def test_proportion_analyze_norm_greater(
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", alternative="greater")
     result = metric.analyze(aggrs_by_variant, 1, 0, variant="variant")
-    assert result.effect_size_ci_lower == pytest.approx(-0.0919114073864812)
-    assert result.effect_size_ci_upper == 1
-    assert result.rel_effect_size_ci_lower == pytest.approx(-0.25445686244444576)
-    assert result.rel_effect_size_ci_upper == float("inf")
     assert result.pvalue == pytest.approx(0.2541582765202598)
 
 def test_proportion_analyze_norm_less(
@@ -259,10 +235,6 @@ def test_proportion_analyze_norm_less(
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", alternative="less")
     result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    assert result.effect_size_ci_lower == -1
-    assert result.effect_size_ci_upper == pytest.approx(0.0919114073864812)
-    assert result.rel_effect_size_ci_lower == -1
-    assert result.rel_effect_size_ci_upper == pytest.approx(0.3192513062736768)
     assert result.pvalue == pytest.approx(0.2541582765202598)
 
 def test_proportion_analyze_norm_no_corr(
@@ -271,60 +243,7 @@ def test_proportion_analyze_norm_no_corr(
     metric = tea_tasting.metrics.proportion.Proportion(
         "has_order", method="norm", correction=False)
     result = metric.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    assert result.effect_size_ci_lower == pytest.approx(-0.26508014358420723)
-    assert result.effect_size_ci_upper == pytest.approx(0.10129050087043773)
-    assert result.rel_effect_size_ci_lower == pytest.approx(-0.5647346534627081)
-    assert result.rel_effect_size_ci_upper == pytest.approx(0.367670355686605)
     assert result.pvalue == pytest.approx(0.3809096823118986)
-
-def test_proportion_analyze_norm_corr_widens_ci(
-    aggrs_by_variant: dict[Hashable, tea_tasting.aggr.Aggregates],
-) -> None:
-    metric_corr = tea_tasting.metrics.proportion.Proportion(
-        "has_order", method="norm", correction=True)
-    metric_no_corr = tea_tasting.metrics.proportion.Proportion(
-        "has_order", method="norm", correction=False)
-    result_corr = metric_corr.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    result_no_corr = metric_no_corr.analyze(aggrs_by_variant, 0, 1, variant="variant")
-    assert result_corr.effect_size_ci_lower < result_no_corr.effect_size_ci_lower
-    assert result_corr.effect_size_ci_upper > result_no_corr.effect_size_ci_upper
-    assert (
-        result_corr.rel_effect_size_ci_lower <
-        result_no_corr.rel_effect_size_ci_lower
-    )
-    assert (
-        result_corr.rel_effect_size_ci_upper >
-        result_no_corr.rel_effect_size_ci_upper
-    )
-
-
-def test_proportion_analyze_norm_ci_bounds_limited() -> None:
-    metric = tea_tasting.metrics.proportion.Proportion(
-        "has_order",
-        method="norm",
-        correction=False,
-    )
-    data = {
-        0: tea_tasting.aggr.Aggregates({
-            ("has_order",): tea_tasting.aggr.Aggregate(
-                count=20,
-                means={"has_order": 0.05},
-            ),
-        }),
-        1: tea_tasting.aggr.Aggregates({
-            ("has_order",): tea_tasting.aggr.Aggregate(
-                count=20,
-                means={"has_order": 1.0},
-            ),
-        }),
-    }
-    result = metric.analyze(data, 0, 1, variant="variant")  # ty:ignore[no-matching-overload]
-    assert result.effect_size_ci_lower == pytest.approx(0.640490098153452)
-    assert result.effect_size_ci_upper == 1
-
-    result = metric.analyze(data, 1, 0, variant="variant")  # ty:ignore[no-matching-overload]
-    assert result.effect_size_ci_lower == -1
-    assert result.effect_size_ci_upper == pytest.approx(-0.640490098153452)
 
 
 def test_sample_ratio_init_default() -> None:

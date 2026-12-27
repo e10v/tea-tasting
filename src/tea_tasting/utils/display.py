@@ -170,7 +170,10 @@ class DictsReprMixin(abc.ABC):
     @_cache_method
     def to_arrow(self) -> pa.Table:
         """Convert the object to a PyArrow Table."""
-        return pa.Table.from_pylist(self.to_dicts())
+        rows = self.to_dicts()
+        # Table.from_pylist infers columns from the first metric only.
+        keys = dict.fromkeys(key for row in rows for key in row)
+        return pa.table({key: pa.array(row.get(key) for row in rows) for key in keys})
 
     @_cache_method
     def to_pandas(self) -> pd.DataFrame:
