@@ -201,7 +201,7 @@ def test_ratio_of_means_analyze_ratio_greater_equal_var(
     assert result.effect_size_ci_lower == pytest.approx(-0.21187246704082818)
     assert result.effect_size_ci_upper == float("inf")
     assert result.rel_effect_size == pytest.approx(-0.2921348314606741)
-    assert result.rel_effect_size_ci_lower == pytest.approx(-0.5852384654309937)
+    assert result.rel_effect_size_ci_lower == pytest.approx(-0.593832421017105)
     assert result.rel_effect_size_ci_upper == float("inf")
     assert result.pvalue == pytest.approx(0.8584716347525132)
     assert result.statistic == pytest.approx(-1.0794048813446926)
@@ -367,6 +367,20 @@ def test_mean_analyze(
     )
     assert metric.analyze(aggrs_by_variant, 0, 1) == ratio_metric.analyze(
         aggrs_by_variant, 0, 1,
+    )
+
+def test_mean_analyze_aggregates_equal_sample_variances() -> None:
+    control = tea_tasting.aggr.Aggregate(count=900, means={"x": 10}, vars={"x": 4})
+    treatment = tea_tasting.aggr.Aggregate(count=100, means={"x": 11}, vars={"x": 4})
+    pooled = tea_tasting.metrics.mean.Mean("x", equal_var=True, use_t=False)
+    unpooled = tea_tasting.metrics.mean.Mean("x", equal_var=False, use_t=False)
+    result = pooled.analyze_aggregates(control, treatment)
+    expected = unpooled.analyze_aggregates(control, treatment)
+    assert result.rel_effect_size_ci_lower == pytest.approx(
+        expected.rel_effect_size_ci_lower,
+    )
+    assert result.rel_effect_size_ci_upper == pytest.approx(
+        expected.rel_effect_size_ci_upper,
     )
 
 
