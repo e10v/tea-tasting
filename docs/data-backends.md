@@ -203,6 +203,25 @@ In the example above, tea-tasting fetches all the required statistics with a sin
 
 Some statistical methods, like bootstrap, require granular data for analysis. In this case, tea-tasting fetches the detailed data as well.
 
+## Null values in aggregation queries
+
+By default, each metric based on aggregated statistics uses only rows with non-null values in all the columns it requires. For example, a user with a known number of orders and a missing number of sessions contributes to `orders_per_user` but not to `orders_per_session`.
+
+Use `aggr_nulls` in `Experiment.analyze` or `Experiment.solve_power` to control how tea-tasting queries these statistics.
+
+- `"auto"` (default) uses one query when all metrics require the same set of columns. For different sets of columns, the first query computes shared statistics and counts complete rows for each set. If any counts differ from the total row count, a second query recomputes statistics for the affected sets only.
+- `"complete_cases"` excludes incomplete rows separately for each set of columns in a single query. Choose this option if you expect nulls or want to avoid a second query.
+- `"assume_no_nulls"` computes shared statistics in a single query without checking for nulls. Use this option only if you know that all required values are present. Otherwise, counts and statistics can refer to different rows and give incorrect results.
+
+For example, to handle nulls in one aggregation query, use `"complete_cases"`.
+
+```pycon
+>>> result_complete = experiment.analyze(data, aggr_nulls="complete_cases")
+
+```
+
+You can change the default with [`tt.set_config`](api/config.md#tea_tasting.config.set_config) or [`tt.config_context`](api/config.md#tea_tasting.config.config_context). The setting applies when tea-tasting reads aggregated statistics, including when you analyze a metric directly. It has no effect on granular data or precomputed statistics.
+
 ## Example with CUPED
 
 An example of a slightly more complicated analysis using variance reduction with CUPED:

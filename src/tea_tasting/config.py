@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 
 _DEFAULT_CONFIG: dict[str, object] = {
+    "aggr_nulls": "auto",
     "alpha": 0.05,
     "alternative": "two-sided",
     "confidence_level": 0.95,
@@ -34,6 +35,12 @@ _config_var: contextvars.ContextVar[dict[str, object]] = contextvars.ContextVar(
     default=_DEFAULT_CONFIG.copy(),  # noqa: B039
 )
 
+
+@overload
+def get_config(
+    option: Literal["aggr_nulls"],
+) -> Literal["auto", "complete_cases", "assume_no_nulls"]:
+    ...
 
 @overload
 def get_config(option: Literal["alpha"]) -> float:
@@ -122,6 +129,7 @@ def _set_config(**params: object) -> contextvars.Token[dict[str, object]]:
 
 def set_config(
     *,
+    aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
     alpha: float | None = None,
     alternative: Literal["two-sided", "greater", "less"] | None = None,
     confidence_level: float | None = None,
@@ -138,6 +146,11 @@ def set_config(
     """Update the global configuration with specified settings.
 
     Args:
+        aggr_nulls: How to handle nulls in aggregation queries. With `"auto"`
+            (default), samples with nulls may require a second query.
+            Use `"complete_cases"` to exclude incomplete rows per sample in one
+            query. Use `"assume_no_nulls"` to skip checks only when all required
+            values are present.
         alpha: Significance level. Default is 0.05.
         alternative: Alternative hypothesis:
 
@@ -190,6 +203,7 @@ def set_config(
 @contextlib.contextmanager
 def config_context(
     *,
+    aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
     alpha: float | None = None,
     alternative: Literal["two-sided", "greater", "less"] | None = None,
     confidence_level: float | None = None,
@@ -206,6 +220,11 @@ def config_context(
     """A context manager that temporarily modifies the global configuration.
 
     Args:
+        aggr_nulls: How to handle nulls in aggregation queries. With `"auto"`
+            (default), samples with nulls may require a second query.
+            Use `"complete_cases"` to exclude incomplete rows per sample in one
+            query. Use `"assume_no_nulls"` to skip checks only when all required
+            values are present.
         alpha: Significance level. Default is 0.05.
         alternative: Alternative hypothesis:
 

@@ -42,6 +42,13 @@ def test_check_scalar_is_in() -> None:
         tea_tasting.utils.checks.check_scalar(1, in_={0, 2})
 
 
+def test_auto_check_aggr_nulls() -> None:
+    assert tea_tasting.utils.checks.auto_check("auto", "aggr_nulls") == "auto"
+    with pytest.raises(TypeError):
+        tea_tasting.utils.checks.auto_check(False, "aggr_nulls")
+    with pytest.raises(ValueError, match="aggr_nulls"):
+        tea_tasting.utils.checks.auto_check("omit", "aggr_nulls")
+
 def test_auto_check_alpha() -> None:
     assert tea_tasting.utils.checks.auto_check(0.05, "alpha") == 0.05
     with pytest.raises(TypeError):

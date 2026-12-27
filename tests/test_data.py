@@ -13,6 +13,7 @@ import sqlglot
 
 import tea_tasting.aggr
 import tea_tasting.backends
+import tea_tasting.config
 import tea_tasting.data
 from tests._helpers import _compare_aggrs
 from tests.backends._helpers import (
@@ -29,6 +30,7 @@ from tests.backends._helpers import (
 if TYPE_CHECKING:
     from collections.abc import Hashable
     from types import ModuleType
+    from typing import Literal
 
 
 pytest_plugins = ("tests.fixtures",)
@@ -150,8 +152,17 @@ def test_read_aggregates_custom_backend(data_arrow: pa.Table) -> None:
     )
     _assert_aggr(aggrs[spec.all_cols], data_arrow, spec)
 
+def test_read_aggregates_empty_specs(data_arrow: pa.Table) -> None:
+    aggrs = tea_tasting.data.read_aggregates(
+        data_arrow, tea_tasting.aggr.AggrSpecs(), aggr_nulls="complete_cases",
+    )
+    assert not aggrs
 
-def test_read_aggregates_uses_complete_cases_per_sample() -> None:
+
+@pytest.mark.parametrize("aggr_nulls", ["auto", "complete_cases"])
+def test_read_aggregates_uses_complete_cases_per_sample(
+    aggr_nulls: Literal["auto", "complete_cases"],
+) -> None:
     data = pa.table({
         "variant": [0, 0, 0, 1, 1],
         "a": [1.0, 3.0, None, 10.0, None],
@@ -166,7 +177,9 @@ def test_read_aggregates_uses_complete_cases_per_sample() -> None:
         ),
     )
 
-    result = tea_tasting.data.read_aggregates(data, specs, variant="variant")
+    result = tea_tasting.data.read_aggregates(
+        data, specs, variant="variant", aggr_nulls=aggr_nulls,
+    )
 
     assert result[0][("a",)].count == 2
     assert result[0][("a",)].mean("a") == 2
@@ -179,7 +192,7 @@ def test_read_aggregates_uses_complete_cases_per_sample() -> None:
     assert all(np.isnan(value) for value in empty.vars.values())
     assert all(np.isnan(value) for value in empty.covs.values())
 
-    ungrouped = tea_tasting.data.read_aggregates(data, specs)
+    ungrouped = tea_tasting.data.read_aggregates(data, specs, aggr_nulls=aggr_nulls)
     assert ungrouped[("a",)].count == 3
     assert ungrouped[("a",)].vars == {}
     assert ungrouped[("a",)].covs == {}
@@ -196,7 +209,7 @@ def test_read_aggregates_uses_complete_cases_per_sample() -> None:
         ),
     ],
 )
-def test_read_aggregates_restores_empty_and_null_groups(
+def test_read_aggregates_preserves_empty_and_null_groups(
     backend: str,
     spec: tea_tasting.aggr.AggrSpec,
     monkeypatch: pytest.MonkeyPatch,
@@ -209,7 +222,7 @@ def test_read_aggregates_restores_empty_and_null_groups(
         adapter, tea_tasting.aggr.AggrSpecs(spec), variant="segment",
     )
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert set(aggrs_by_variant) == {None, 0, 1}
     for variant, aggrs in aggrs_by_variant.items():
         mask = (
@@ -220,16 +233,18 @@ def test_read_aggregates_restores_empty_and_null_groups(
 
 
 @pytest.mark.parametrize("backend", ["ibis", "narwhals", "sql"])
-def test_read_aggregates_recomputes_count_only(
+def test_read_aggregates_single_count_only_sample(
     backend: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data = pa.table({"a": [1.0, None, None]})
     adapter = _make_adapter(backend, data)
     spec = tea_tasting.aggr.AggrSpec(all_cols=("a",))
-    calls = _track_fetches(backend, monkeypatch)
+    queries: list[sqlglot.exp.Expr] = []
+    _track_fetches(backend, monkeypatch, queries=queries)
     aggrs = tea_tasting.data.read_aggregates(adapter, tea_tasting.aggr.AggrSpecs(spec))
-    assert len(calls) == 2
+    assert len(queries) == 1
+    assert not _row_filters(queries[0])
     _assert_aggr(aggrs[spec.all_cols], data, spec)
 
 
@@ -265,6 +280,54 @@ def test_read_aggregates_fetches_twice_for_all_incomplete_samples() -> None:
     assert set(table.aggregate_calls[1]) == {("a",), ("a", "b")}
 
 
+def test_read_aggregates_aggr_nulls_config(
+    data_arrow: pa.Table,
+    aggr_spec: tea_tasting.aggr.AggrSpec,
+    aggr_specs: tea_tasting.aggr.AggrSpecs,
+    correct_aggr: tea_tasting.aggr.Aggregate,
+) -> None:
+    table = CountingFakeTable(data_arrow)
+    with tea_tasting.config.config_context(aggr_nulls="assume_no_nulls"):
+        aggrs = tea_tasting.data.read_aggregates(table, aggr_specs)
+    assert len(table.aggregate_calls) == 1
+    assert set(table.aggregate_calls[0]) == {()}
+    _compare_aggrs(aggrs[aggr_spec.all_cols], correct_aggr)
+
+
+@pytest.mark.parametrize("backend", ["ibis", "narwhals", "sql"])
+@pytest.mark.parametrize("nullable", [False, True])
+def test_read_aggregates_assume_no_nulls(
+    backend: str,
+    nullable: bool,  # noqa: FBT001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = _sample_data(nullable=nullable)
+    adapter = _make_adapter(backend, data)
+    specs = tea_tasting.aggr.AggrSpecs(
+        tea_tasting.aggr.AggrSpec(),
+        tea_tasting.aggr.AggrSpec(mean_cols=("a",)),
+        tea_tasting.aggr.AggrSpec(var_cols=("b",), cov_cols=(("a", "b"),)),
+    )
+    queries: list[sqlglot.exp.Expr] = []
+    _track_fetches(backend, monkeypatch, queries=queries)
+
+    grouped = tea_tasting.data.read_aggregates(
+        adapter, specs, variant="segment", aggr_nulls="assume_no_nulls",
+    )
+
+    assert len(queries) == 1
+    _assert_no_sample_conditions(queries[0])
+    assert not list(queries[0].find_all(sqlglot.exp.Is))
+    assert set(grouped) == {0, 1}
+    for group, aggrs in grouped.items():
+        group_data = data.filter(pc.equal(data["segment"], group))
+        for key, spec in specs.items():
+            if nullable:
+                assert aggrs[key].count == group_data.num_rows
+            else:
+                _assert_aggr(aggrs[key], group_data, spec)
+
+
 @pytest.mark.parametrize("backend", ["ibis", "narwhals", "sql"])
 @pytest.mark.parametrize("native", [True, False])
 def test_read_aggregates_filters_single_recomputed_sample(
@@ -274,7 +337,7 @@ def test_read_aggregates_filters_single_recomputed_sample(
 ) -> None:
     data = _sample_data(nullable=True)
     adapter = _make_adapter(backend, data, has_var=native, has_cov=native)
-    specs = _sample_specs((("a", "b"),), nullable=True)
+    specs = _sample_specs(((), ("a", "b")), nullable=True)
     queries: list[sqlglot.exp.Expr] = []
     calls = _track_fetches(backend, monkeypatch, queries=queries)
 

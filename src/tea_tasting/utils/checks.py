@@ -60,6 +60,13 @@ def check_scalar[R](  # noqa: PLR0913
 
 
 @overload
+def auto_check(
+    value: str,
+    name: Literal["aggr_nulls"],
+) -> Literal["auto", "complete_cases", "assume_no_nulls"]:
+    ...
+
+@overload
 def auto_check(value: float, name: Literal["alpha"]) -> float:
     ...
 
@@ -126,9 +133,9 @@ def auto_check[R](value: R, name: str) -> R:
 def auto_check[R](value: R, name: str) -> R:  # noqa: C901, PLR0912
     """Automatically check a parameter's type and value based on its name.
 
-    The following parameter names are supported: `"alpha"`, `"alternative"`,
-    `"confidence_level"`, `"correction"`, `"equal_var"`, `"n_obs"`,
-    `"n_resamples"`, `"nan_policy"`, `"power"`, `"ratio"`, `"rng"`, `"use_t"`.
+    Supported parameters include `"aggr_nulls"`, `"alpha"`, `"alternative"`,
+    `"confidence_level"`, `"correction"`, `"equal_var"`, `"n_obs"`, `"n_resamples"`,
+    `"nan_policy"`, `"power"`, `"ratio"`, `"rng"`, and `"use_t"`.
 
     Args:
         value: Parameter value.
@@ -137,9 +144,13 @@ def auto_check[R](value: R, name: str) -> R:  # noqa: C901, PLR0912
     Returns:
         Parameter value.
     """
-    if name == "alpha":
+    if name == "aggr_nulls":
+        check_scalar(
+            value, name, typ=str, in_={"auto", "complete_cases", "assume_no_nulls"},
+        )
+    elif name == "alpha":
         check_scalar(value, name, typ=float, gt=0, lt=1)
-    if name == "alternative":
+    elif name == "alternative":
         check_scalar(value, name, typ=str, in_={"two-sided", "greater", "less"})
     elif name == "confidence_level":
         check_scalar(value, name, typ=float, gt=0, lt=1)

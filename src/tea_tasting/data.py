@@ -11,11 +11,13 @@ import pyarrow.compute as pc
 
 import tea_tasting.aggr
 import tea_tasting.backends
+import tea_tasting.config
+import tea_tasting.utils
 
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import TypeGuard
+    from typing import Literal, TypeGuard
 
     import ibis.expr.types
 
@@ -34,6 +36,8 @@ def read_aggregates(
     data: AggregatesByVariant,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
     variant: str | None = None,
+    *,
+    aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
 ) -> AggregatesByVariant:
     ...
 
@@ -42,6 +46,8 @@ def read_aggregates(
     data: Table | tea_tasting.aggr.Aggregates,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
     variant: None = None,
+    *,
+    aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
 ) -> tea_tasting.aggr.Aggregates:
     ...
 
@@ -50,6 +56,8 @@ def read_aggregates(
     data: Table,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
     variant: str,
+    *,
+    aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
     ...
 
@@ -59,6 +67,8 @@ def read_aggregates(
         | AggregatesByVariant,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
     variant: str | None = None,
+    *,
+    aggr_nulls: Literal["auto", "complete_cases", "assume_no_nulls"] | None = None,
 ) -> tea_tasting.aggr.Aggregates | AggregatesByVariant:
     """Read aggregated statistics.
 
@@ -66,6 +76,18 @@ def read_aggregates(
         data: Experimental data or aggregated statistics.
         aggr_specs: Aggregation specifications.
         variant: Variant column name.
+        aggr_nulls: How to handle nulls in aggregation queries.
+            If `None`, use the global setting (default `"auto"`).
+
+            - `"auto"` uses complete cases for a single sample. For multiple
+                samples, the first query computes shared statistics and counts
+                complete rows per sample. A second query recomputes statistics
+                only for samples with missing values.
+            - `"complete_cases"` computes all statistics in one query. Each
+                sample includes only rows where all its required columns are
+                non-null.
+            - `"assume_no_nulls"` computes shared statistics in one query without
+                checking for nulls. Missing values can lead to incorrect results.
 
     Returns:
         Aggregated statistics.
@@ -77,21 +99,35 @@ def read_aggregates(
             raise ValueError("The variant parameter is not supported for Aggregates.")
         return data
 
+    aggr_nulls = (
+        tea_tasting.utils.auto_check(aggr_nulls, "aggr_nulls")
+        if aggr_nulls is not None
+        else tea_tasting.config.get_config("aggr_nulls")
+    )
+    if aggr_nulls == "auto" and len(aggr_specs) == 1:
+        aggr_nulls = "complete_cases"
+
     table = _table(data)  # ty: ignore[invalid-argument-type]
+    if aggr_nulls == "complete_cases" and aggr_specs:
+        # Filtering rows first can copy unused columns or discard entire variants.
+        if variant is None:
+            return table.aggregate(aggr_specs)
+        return table.group_by(variant).aggregate(aggr_specs)
+
     universal = tea_tasting.aggr.AggrSpec(
         mean_cols=(col for spec in aggr_specs.values() for col in spec.mean_cols),
         var_cols=(col for spec in aggr_specs.values() for col in spec.var_cols),
         cov_cols=(cols for spec in aggr_specs.values() for cols in spec.cov_cols),
         all_cols=(),
     )
+    check_keys = aggr_specs if aggr_nulls == "auto" else ()
     initial_specs = tea_tasting.aggr.AggrSpecs(
         universal,
-        *(tea_tasting.aggr.AggrSpec(all_cols=key) for key in aggr_specs if key),
+        *(tea_tasting.aggr.AggrSpec(all_cols=key) for key in check_keys if key),
     )
-    initial = _aggregate_table(table, initial_specs, variant)
     if variant is None:
-        return _finish_ungrouped_aggregates(table, aggr_specs, initial)    # ty: ignore[invalid-argument-type]
-    return _finish_grouped_aggregates(table, aggr_specs, initial, variant)  # ty: ignore[invalid-argument-type]
+        return _aggregate_ungrouped(table, aggr_specs, initial_specs)
+    return _aggregate_grouped(table, aggr_specs, initial_specs, variant)
 
 
 @overload
@@ -162,38 +198,39 @@ def read_variants(data: Table, variant: str) -> list[Hashable]:
     return _table(data).select_col_unique(variant)
 
 
-def _finish_ungrouped_aggregates(
+def _aggregate_ungrouped(
     table: tea_tasting.backends.BaseTable,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
-    initial: tea_tasting.aggr.Aggregates,
+    initial_specs: tea_tasting.aggr.AggrSpecs,
 ) -> tea_tasting.aggr.Aggregates:
-    total = initial[()].count
+    initial = table.aggregate(initial_specs)
+    universal = initial[()]
     result: dict[tuple[str, ...], tea_tasting.aggr.Aggregate] = {}
-    recompute_keys = []
+    recompute_specs = []
     for key, spec in aggr_specs.items():
-        count = initial[key].count if key else total
-        if count == total:
-            result[key] = _select_aggregate(initial[()], spec, count)
+        if key in initial_specs and initial[key].count != universal.count:
+            recompute_specs.append(spec)
         else:
-            recompute_keys.append(key)
+            result[key] = _select_aggregate(universal, spec)
 
-    if recompute_keys:
-        recomputed = _aggregate_table(table, tea_tasting.aggr.AggrSpecs(*(
-            aggr_specs[key] for key in recompute_keys
-        )), variant=None)
+    if recompute_specs:
+        recomputed = _aggregate_table(
+            table, tea_tasting.aggr.AggrSpecs(*recompute_specs), variant=None,
+        )
         result.update(recomputed.aggregates)
     return tea_tasting.aggr.Aggregates(result)
 
 
-def _finish_grouped_aggregates(
+def _aggregate_grouped(
     table: tea_tasting.backends.BaseTable,
     aggr_specs: tea_tasting.aggr.AggrSpecs,
-    initial: dict[Hashable, tea_tasting.aggr.Aggregates],
+    initial_specs: tea_tasting.aggr.AggrSpecs,
     variant: str,
 ) -> dict[Hashable, tea_tasting.aggr.Aggregates]:
+    initial = table.group_by(variant).aggregate(initial_specs)
     recompute_specs = {
-        key: spec
-        for key, spec in aggr_specs.items()
+        key: aggr_specs[key]
+        for key in initial_specs
         if key and any(
             aggrs[key].count != aggrs[()].count
             for aggrs in initial.values()
@@ -207,13 +244,11 @@ def _finish_grouped_aggregates(
 
     result = {}
     for group, initial_aggrs in initial.items():
-        total = initial_aggrs[()].count
         aggrs = {}
         for key, spec in aggr_specs.items():
-            count = initial_aggrs[key].count if key else total
             if key not in recompute_specs:
-                aggrs[key] = _select_aggregate(initial_aggrs[()], spec, count)
-            elif count == 0:
+                aggrs[key] = _select_aggregate(initial_aggrs[()], spec)
+            elif initial_aggrs[key].count == 0:
                 aggrs[key] = _empty_aggregate(spec)
             else:
                 aggrs[key] = recomputed[group][key]
@@ -279,10 +314,9 @@ def _empty_aggregate(
 def _select_aggregate(
     aggregate: tea_tasting.aggr.Aggregate,
     aggr_spec: tea_tasting.aggr.AggrSpec,
-    count: int,
 ) -> tea_tasting.aggr.Aggregate:
     return tea_tasting.aggr.Aggregate(
-        count=count,
+        count=aggregate.count,
         means={col: aggregate.means[col] for col in aggr_spec.mean_cols},
         vars={col: aggregate.vars[col] for col in aggr_spec.var_cols},
         covs={pair: aggregate.covs[pair] for pair in aggr_spec.cov_cols},
