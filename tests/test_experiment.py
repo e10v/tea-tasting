@@ -267,6 +267,13 @@ def test_experiment_result_to_dicts(
         {"metric": "metric_dict", "control": 20, "treatment": 22, "effect_size": 2},
     )
 
+def test_experiment_result_to_arrow_mixed_metrics() -> None:
+    result = tea_tasting.experiment.ExperimentResult(
+        conversion={"effect_size": 0.01},
+        revenue={"effect_size": 2.0, "effect_size_ci_lower": 0.5},
+    )
+    assert result.to_arrow()["effect_size_ci_lower"].to_pylist() == [None, 0.5]
+
 
 def test_experiment_results_to_dicts(
     results: tea_tasting.experiment.ExperimentResults,
