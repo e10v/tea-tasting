@@ -135,6 +135,7 @@ def test_metric_power_results_to_dicts() -> None:
 
     results = tea_tasting.metrics.base.MetricPowerResults[dict[str, float | int]](
         [result0, result1])
+    assert results == (result0, result1)
     assert results.to_dicts() == (result0, result1)
 
     class PowerResult(NamedTuple):

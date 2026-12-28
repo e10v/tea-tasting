@@ -383,7 +383,7 @@ class RatioOfMeans(  # noqa: D101
             parameter=parameter,
         )
 
-        result = MeanPowerResults()
+        results: list[MeanPowerResult] = []
         for effect_size_i, rel_effect_size_i in zip(
             effect_size,
             rel_effect_size,
@@ -396,7 +396,7 @@ class RatioOfMeans(  # noqa: D101
                     effect_size=effect_size_i,
                     power=power,
                 )
-                result.append(MeanPowerResult(
+                results.append(MeanPowerResult(
                     power=parameter_value if parameter == "power" else power,  # ty:ignore[invalid-argument-type]
                     effect_size=(
                         parameter_value
@@ -415,7 +415,7 @@ class RatioOfMeans(  # noqa: D101
                     ),  # ty:ignore[invalid-argument-type]
                 ))
 
-        return result
+        return MeanPowerResults(results)
 
 
     def _validate_power_parameters(

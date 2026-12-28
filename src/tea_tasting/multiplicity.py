@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import abc
-from collections import UserDict
 from collections.abc import Hashable
 from typing import TYPE_CHECKING
 
@@ -23,9 +22,10 @@ NO_NAME_COMPARISON = "-"
 
 class MultipleComparisonsResults(
     tea_tasting.utils.DictsReprMixin,
-    UserDict[Hashable, tea_tasting.experiment.ExperimentResult],
+    tea_tasting.utils._ReadOnlyMapping[
+        Hashable, tea_tasting.experiment.ExperimentResult],
 ):
-    """Multiple comparisons results."""
+    """Read-only mapping of comparison keys to adjusted experiment results."""
     default_keys = (
         "comparison",
         "metric",
@@ -429,20 +429,18 @@ def _copy_results(
         elif not isinstance(metrics, set):
             metrics = set(metrics)
 
-    copy_of_experiment_results = {}
-    copy_of_metric_results = []
+    results = {}
+    metric_results = []
     for comparison, experiment_result in comparisons:
         result = {}
         for metric, metric_result in experiment_result.items():
             if metrics is None or metric in metrics:
-                copy_of_metric_result = tea_tasting.metrics.base._result_to_dict(
-                    metric_result)
-                result |= {metric: copy_of_metric_result}
-                copy_of_metric_results.append(copy_of_metric_result)
-        copy_of_experiment_results |= {
-            comparison: tea_tasting.experiment.ExperimentResult(result)}
+                row = tea_tasting.metrics.base._result_to_dict(metric_result)
+                result[metric] = row
+                metric_results.append(row)
+        results[comparison] = tea_tasting.experiment.ExperimentResult(result)
 
-    return copy_of_experiment_results, copy_of_metric_results
+    return results, metric_results
 
 
 def _hochberg_stepup(

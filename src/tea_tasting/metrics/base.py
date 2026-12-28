@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import abc
-from collections import UserList
 from collections.abc import Mapping
 from typing import (
     TYPE_CHECKING,
@@ -45,9 +44,10 @@ MetricPowerResultT = TypeVar("MetricPowerResultT", bound=MetricPowerResult)
 
 class MetricPowerResults(
     tea_tasting.utils.DictsReprMixin,
-    UserList[MetricPowerResultT],
+    tuple[MetricPowerResultT, ...],
 ):
-    """Power analysis results."""
+    """Tuple of power analysis results for a metric."""
+    __slots__ = ()
     default_keys = ("power", "effect_size", "rel_effect_size", "n_obs")
 
     @tea_tasting.utils._cache_method
@@ -318,10 +318,9 @@ class MetricBaseGranular(MetricBase[MetricResultT], _HasCols):
         """
 
 
-def _result_to_dict(result: MetricResult) -> dict[str, object]:
-    if isinstance(result, Mapping):
-        return dict(result.items())
-    return dict(result._asdict().items())
+def _result_to_dict(result: MetricResult, /, **fields: object) -> dict[str, object]:
+    fields.update(result if isinstance(result, Mapping) else result._asdict())
+    return fields
 
 
 def _handle_nan_policy(

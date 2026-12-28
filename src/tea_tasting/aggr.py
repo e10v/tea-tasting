@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import tea_tasting.utils
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Mapping
+    from typing import Final
 
 
 class AggrSpec(tea_tasting.utils.ReprMixin):  # noqa: D101
-    mean_cols: tuple[str, ...]
-    var_cols: tuple[str, ...]
-    cov_cols: tuple[tuple[str, str], ...]
-    all_cols: tuple[str, ...]
+    mean_cols: Final[tuple[str, ...]]
+    var_cols: Final[tuple[str, ...]]
+    cov_cols: Final[tuple[tuple[str, str], ...]]
+    all_cols: Final[tuple[str, ...]]
 
     def __init__(
         self,
@@ -44,16 +44,20 @@ class AggrSpec(tea_tasting.utils.ReprMixin):  # noqa: D101
             )
             for left, right in cov_cols
         }))
-        if all_cols is None:
-            all_cols = (
+        self.all_cols = (
+            tuple(sorted({
                 *self.mean_cols,
                 *self.var_cols,
                 *(col for pair in self.cov_cols for col in pair),
-            )
-        self.all_cols = _validate_cols(all_cols, "all_cols")
+            }))
+            if all_cols is None else _validate_cols(all_cols, "all_cols")
+        )
 
 
-class AggrSpecs(Mapping[tuple[str, ...], AggrSpec], tea_tasting.utils.ReprMixin):  # noqa: D101
+class AggrSpecs(  # noqa: D101
+    tea_tasting.utils._ReadOnlyMapping[tuple[str, ...], AggrSpec],
+    tea_tasting.utils.ReprMixin,
+):
     def __init__(self, *aggr_specs: AggrSpec) -> None:
         """Merge aggregation requests that use the same complete-case sample.
 
@@ -85,25 +89,6 @@ class AggrSpecs(Mapping[tuple[str, ...], AggrSpec], tea_tasting.utils.ReprMixin)
             for all_cols, (mean_cols, var_cols, cov_cols) in grouped.items()
         }
 
-    def __getitem__(self, key: tuple[str, ...]) -> AggrSpec:
-        """Return the aggregation request for a complete-case sample.
-
-        Args:
-            key: Complete-case sample columns.
-
-        Returns:
-            Aggregation request for the sample.
-        """
-        return self._data[key]
-
-    def __iter__(self) -> Iterator[tuple[str, ...]]:
-        """Iterate over complete-case sample keys."""
-        return iter(self._data)
-
-    def __len__(self) -> int:
-        """Return the number of complete-case samples."""
-        return len(self._data)
-
     def __or__(self, other: AggrSpecs) -> AggrSpecs:
         """Merge two aggregation specifications.
 
@@ -117,6 +102,10 @@ class AggrSpecs(Mapping[tuple[str, ...], AggrSpec], tea_tasting.utils.ReprMixin)
 
 
 class Aggregate(tea_tasting.utils.ReprMixin):  # noqa: D101
+    means: Mapping[str, float | int]
+    vars: Mapping[str, float | int]
+    covs: Mapping[tuple[str, str], float | int]
+
     def __init__(
         self,
         *,
@@ -257,7 +246,10 @@ class Aggregate(tea_tasting.utils.ReprMixin):  # noqa: D101
         )
 
 
-class Aggregates(Mapping[tuple[str, ...], Aggregate], tea_tasting.utils.ReprMixin):  # noqa: D101
+class Aggregates(  # noqa: D101
+    tea_tasting.utils._ReadOnlyMapping[tuple[str, ...], Aggregate],
+    tea_tasting.utils.ReprMixin,
+):
     def __init__(
         self,
         aggregates: Mapping[tuple[str, ...], Aggregate] | None = None,
@@ -267,26 +259,12 @@ class Aggregates(Mapping[tuple[str, ...], Aggregate], tea_tasting.utils.ReprMixi
         Args:
             aggregates: Aggregated samples keyed by required non-null columns.
         """
-        self.aggregates = {} if aggregates is None else dict(aggregates)
+        super().__init__(aggregates)
 
-    def __getitem__(self, key: tuple[str, ...]) -> Aggregate:
-        """Return one complete-case sample.
-
-        Args:
-            key: Complete-case sample columns.
-
-        Returns:
-            Aggregated statistics for the sample.
-        """
-        return self.aggregates[key]
-
-    def __iter__(self) -> Iterator[tuple[str, ...]]:
-        """Iterate over complete-case sample keys."""
-        return iter(self.aggregates)
-
-    def __len__(self) -> int:
-        """Return the number of complete-case samples."""
-        return len(self.aggregates)
+    @property
+    def aggregates(self) -> dict[tuple[str, ...], Aggregate]:
+        """Return a shallow copy of the aggregated samples."""
+        return self._data.copy()
 
 
 def _add_mean(left: Aggregate, right: Aggregate, col: str) -> float | int:

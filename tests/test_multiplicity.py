@@ -105,13 +105,12 @@ def test_adjust_fdr_arbitrary_dependence(
     assert results[(0, 3)]["metric3"]["null_rejected"] == 0
 
 def test_adjust_fdr_single_experiment() -> None:
-    results = tea_tasting.multiplicity.adjust_fdr(
-        tea_tasting.experiment.ExperimentResult({
-            "metric1": _MetricResult(pvalue=0.005),
-            "metric2": {"pvalue": 0.06},
-        }),
-        arbitrary_dependence=True,
-    )
+    result = tea_tasting.experiment.ExperimentResult({
+        "metric1": _MetricResult(pvalue=0.005),
+        "metric2": {"pvalue": 0.06},
+    })
+    results = tea_tasting.multiplicity.adjust_fdr(result, arbitrary_dependence=True)
+    assert result["metric2"] == {"pvalue": 0.06}
     assert results["-"]["metric1"]["pvalue_adj"] == pytest.approx(0.015)
     assert results["-"]["metric2"]["pvalue_adj"] == pytest.approx(0.09)
     assert results["-"]["metric1"]["alpha_adj"] == pytest.approx(0.016666666666666666)

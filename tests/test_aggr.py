@@ -111,6 +111,7 @@ def test_aggregate_add(
 def test_aggregates_mapping() -> None:
     aggregate = tea_tasting.aggr.Aggregate(count=1)
     aggrs = tea_tasting.aggr.Aggregates({("x",): aggregate})
+    aggrs.aggregates.clear()
     assert len(aggrs) == 1
     assert list(aggrs) == [("x",)]
     assert aggrs[("x",)] is aggregate

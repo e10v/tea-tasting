@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import copy
 import functools
 import inspect
 import locale
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from typing import Any, Literal, TypeVar
 
+    import marimo as mo
     import pandas as pd
     import polars as pl
 
@@ -144,6 +146,9 @@ def _cache_method[DictsReprMixinT: "DictsReprMixin", R](
 
 class DictsReprMixin(abc.ABC):
     """Representation and conversion of a sequence of dictionaries.
+
+    Built-in results cache their conversions. Copy the dictionaries or data frames
+    returned by `to_dicts`, `to_pandas`, or `to_polars` before modifying them.
 
     Default formatting rules:
 
@@ -479,11 +484,10 @@ class DictsReprMixin(abc.ABC):
         Returns:
             A copy of the object with the new default parameters.
         """
-        new_instance = self.__class__.__new__(self.__class__)
-        new_instance.__dict__.update(self.__dict__)
+        new_instance = copy.copy(self)
         new_instance._cache = None
         if keys is not None:
-            new_instance.default_keys = keys
+            new_instance.default_keys = tuple(keys)
         if max_rows is not None:
             new_instance.default_max_rows = max_rows
         if align is not None:
@@ -573,36 +577,34 @@ class DictsReprMixin(abc.ABC):
         return top_dicts + ellipsis_dicts + bottom_dicts, widths, key_labels
 
 
-    def _mime_(self) -> tuple[str, str]:
-        """Object representation for marimo notebooks."""
-        try:
-            import marimo as mo  # noqa: PLC0415
+    def _display_(self) -> mo.Html:
+        """Return a table widget or static HTML for empty results in marimo."""
+        # Marimo checks _display_ before applying its tuple formatter.
+        import marimo as mo  # noqa: PLC0415
 
-            pretty_dicts: list[dict[str, Any]] = self.to_pretty_dicts(max_rows=0)
-            n_rows = len(pretty_dicts)
+        pretty_dicts: list[dict[str, Any]] = self.to_pretty_dicts(max_rows=0)
+        if not pretty_dicts:
+            return mo.Html(self._repr_html_())
 
-            text_justify_columns: dict[str, Literal["left", "center", "right"]]
-            if self.default_align == "left":
-                text_justify_columns = dict.fromkeys(self.default_keys, "left")
-            elif self.default_align == "right":
-                text_justify_columns = dict.fromkeys(self.default_keys, "right")
-            else:
-                text_justify_columns = {
-                    key: "left" if key in self.default_text_keys else "right"
-                    for key in self.default_keys
-                }
+        text_justify_columns: dict[str, Literal["left", "center", "right"]]
+        if self.default_align == "left":
+            text_justify_columns = dict.fromkeys(self.default_keys, "left")
+        elif self.default_align == "right":
+            text_justify_columns = dict.fromkeys(self.default_keys, "right")
+        else:
+            text_justify_columns = {
+                key: "left" if key in self.default_text_keys else "right"
+                for key in self.default_keys
+            }
 
-            return mo.ui.table(
-                pretty_dicts,
-                selection=None,
-                pagination=self.default_max_rows > 0 and n_rows > self.default_max_rows,
-                page_size=self.default_max_rows
-                    if self.default_max_rows > 0 and n_rows > self.default_max_rows
-                    else None,
-                text_justify_columns=text_justify_columns,
-            )._mime_()
-        except Exception:  # noqa: BLE001
-            return "text/html", self._repr_html_()
+        paginate = 0 < self.default_max_rows < len(pretty_dicts)
+        return mo.ui.table(
+            pretty_dicts,
+            selection=None,
+            pagination=paginate,
+            page_size=self.default_max_rows if paginate else None,
+            text_justify_columns=text_justify_columns,
+        )
 
 
     @_cache_method
