@@ -217,7 +217,7 @@ def _aggregate_ungrouped(
         recomputed = _aggregate_table(
             table, tea_tasting.aggr.AggrSpecs(*recompute_specs), variant=None,
         )
-        result.update(recomputed.aggregates)
+        result.update(recomputed)
     return tea_tasting.aggr.Aggregates(result)
 
 

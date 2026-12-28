@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import UserDict, UserList
 from collections.abc import Hashable
 import functools
 import itertools
@@ -45,9 +44,9 @@ if TYPE_CHECKING:
 
 class ExperimentResult(
     tea_tasting.utils.DictsReprMixin,
-    UserDict[str, tea_tasting.metrics.MetricResult],
+    tea_tasting.utils._ReadOnlyMapping[str, tea_tasting.metrics.MetricResult],
 ):
-    """Experiment result for a pair of variants."""
+    """Read-only mapping of metric names to results for a pair of variants."""
     default_keys = (
         "metric",
         "control",
@@ -100,16 +99,16 @@ class ExperimentResult(
             ```
         """
         return tuple(
-            {"metric": k} | tea_tasting.metrics.base._result_to_dict(v)
-            for k, v in self.items()
+            tea_tasting.metrics.base._result_to_dict(result, metric=name)
+            for name, result in self.items()
         )
 
 
 class ExperimentResults(
     tea_tasting.utils.DictsReprMixin,
-    UserDict[tuple[Hashable, Hashable], ExperimentResult],
+    tea_tasting.utils._ReadOnlyMapping[tuple[Hashable, Hashable], ExperimentResult],
 ):
-    """Experiment results for multiple pairs of variants."""
+    """Read-only mapping of variant pairs to experiment results."""
     default_keys = (
         "variants",
         "metric",
@@ -131,20 +130,14 @@ class ExperimentResults(
         )
 
 
-class SimulationResults(tea_tasting.utils.DictsReprMixin, UserList[ExperimentResult]):
-    """Simulation results.
+class SimulationResults(tea_tasting.utils.DictsReprMixin, tuple[ExperimentResult, ...]):
+    """Tuple of experiment results from simulations.
 
     Simulations are not enumerated for better performance.
     """
-    default_keys = (
-        "metric",
-        "control",
-        "treatment",
-        "rel_effect_size",
-        "rel_effect_size_ci",
-        "pvalue",
-    )
-    default_text_keys = ("metric",)
+    __slots__ = ()
+    default_keys = ExperimentResult.default_keys
+    default_text_keys = ExperimentResult.default_text_keys
     default_max_rows: int = 10
 
     @tea_tasting.utils._cache_method
@@ -158,9 +151,10 @@ class SimulationResults(tea_tasting.utils.DictsReprMixin, UserList[ExperimentRes
 
 class ExperimentPowerResult(
     tea_tasting.utils.DictsReprMixin,
-    UserDict[str, tea_tasting.metrics.MetricPowerResults[Any]],
+    tea_tasting.utils._ReadOnlyMapping[
+        str, tea_tasting.metrics.MetricPowerResults[Any]],
 ):
-    """Result of power analysis in an experiment."""
+    """Read-only mapping of metric names to power analysis results."""
     default_keys = ("metric", "power", "effect_size", "rel_effect_size", "n_obs")
     default_text_keys = ("metric",)
 
@@ -338,25 +332,26 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             raise ValueError(
                 "all_variants is False, but there are more than one pair of variants.")
 
-        results = ExperimentResults()
+        results = {}
         for contr, treat in variant_pairs:
-            result = ExperimentResult()
-            for name, metric in self.metrics.items():
-                result |= {name: self._analyze_metric(
+            result = ExperimentResult({
+                name: self._analyze_metric(
                     metric=metric,
                     data=data,
                     aggregated_data=aggregated_data,
                     granular_data=granular_data,
                     control=contr,
                     treatment=treat,
-                )}
+                )
+                for name, metric in self.metrics.items()
+            })
 
             if not all_variants:
                 return result
 
-            results |= {(contr, treat): result}
+            results[contr, treat] = result
 
-        return results
+        return ExperimentResults(results)
 
 
     def solve_power(
@@ -399,14 +394,14 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             aggr_nulls=aggr_nulls,
         ) if metric_specs else tea_tasting.aggr.Aggregates()
 
-        result = ExperimentPowerResult()
+        result = {}
         for name, metric in self.metrics.items():
             if isinstance(metric, tea_tasting.metrics.PowerBaseAggregated):
-                result |= {name: metric.solve_power(aggr_data, parameter=parameter)}
+                result[name] = metric.solve_power(aggr_data, parameter=parameter)
             elif isinstance(metric, tea_tasting.metrics.PowerBase):
-                result |= {name: metric.solve_power(data, parameter=parameter)}
+                result[name] = metric.solve_power(data, parameter=parameter)
 
-        return result
+        return ExperimentPowerResult(result)
 
 
     def simulate(
@@ -482,12 +477,12 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
         batches = itertools.batched(rngs, batch_size)
         batch_results = map_(sim_batch, batches)
         if progress is not None:
-            results = SimulationResults()
+            results: list[ExperimentResult] = []
             with progress(total=n_simulations) as progress_bar:
                 for batch_result in batch_results:
                     results.extend(batch_result)
                     progress_bar.update(len(batch_result))
-            return results
+            return SimulationResults(results)
         return SimulationResults(itertools.chain.from_iterable(batch_results))
 
 

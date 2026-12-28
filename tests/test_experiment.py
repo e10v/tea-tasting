@@ -146,8 +146,8 @@ class _MetricGranular(tea_tasting.metrics.MetricBaseGranular[_MetricResultDict])
 
 class ExperimentWithSimulationResults(tea_tasting.experiment.Experiment):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        self.simulation_results = tea_tasting.experiment.SimulationResults()
-        self.data = []
+        self.simulation_results: list[tea_tasting.experiment.ExperimentResult] = []
+        self.data: list[pa.Table] = []
         super().__init__(*args, **kwargs)
 
     def analyze(
@@ -259,6 +259,14 @@ def simulation_experiment(
     return tea_tasting.experiment.Experiment(simulation_metrics)
 
 
+def test_experiment_result_read_only() -> None:
+    metrics = {"x": {"control": 1.0}}
+    result = tea_tasting.experiment.ExperimentResult(metrics)
+    metrics.clear()
+    assert result["x"] == {"control": 1.0}
+    with pytest.raises(TypeError):
+        result["x"] = {"control": 2.0}  # ty: ignore[invalid-assignment]
+
 def test_experiment_result_to_dicts(
     result: tea_tasting.experiment.ExperimentResult,
 ) -> None:
@@ -313,7 +321,10 @@ def test_experiment_results_to_dicts(
 def test_simulation_results_to_dicts(
     results: tea_tasting.experiment.ExperimentResults,
 ) -> None:
-    assert tea_tasting.experiment.SimulationResults(results.values()).to_dicts() == (
+    simulations = tea_tasting.experiment.SimulationResults(results.values())
+    rows = simulations.to_dicts()
+    assert simulations.to_dicts() is rows
+    assert rows == (
         {
             "metric": "metric_tuple",
             "control": 10,
@@ -339,6 +350,16 @@ def test_simulation_results_to_dicts(
             "effect_size": 3,
         },
     )
+
+def test_simulation_results_with_defaults(
+    results: tea_tasting.experiment.ExperimentResults,
+) -> None:
+    simulations = tea_tasting.experiment.SimulationResults(results.values())
+    original = str(simulations)
+    updated = simulations.with_keys(["metric"])
+    assert updated == tuple(results.values())
+    assert str(updated) == simulations.to_string(keys=("metric",))
+    assert str(updated) != original
 
 
 def test_experiment_power_result_to_dicts() -> None:
@@ -542,7 +563,7 @@ def test_experiment_simulate_default(
     simulation_metrics: dict[str, tea_tasting.metrics.MetricBase[Any]],
 ) -> None:
     experiment = ExperimentWithSimulationResults(simulation_metrics)
-    assert experiment.simulate(data, 10, rng=42) == experiment.simulation_results
+    assert experiment.simulate(data, 10, rng=42) == tuple(experiment.simulation_results)
 
 def test_experiment_simulate_cols(
     data: tea_tasting.data.Table,
@@ -594,7 +615,7 @@ def test_experiment_simulate_callable(
         return table
     results = simulation_experiment.simulate(make_data, 2, rng=42)
     assert len(results) == 2
-    assert results == [simulation_experiment.analyze(table) for table in tables]
+    assert results == tuple(simulation_experiment.analyze(table) for table in tables)
 
 def test_experiment_simulate_callable_aggregated(
     aggregated_experiment: tea_tasting.experiment.Experiment,
@@ -607,7 +628,8 @@ def test_experiment_simulate_callable_aggregated(
         return aggrs
     results = aggregated_experiment.simulate(make_data, 2, rng=42)
     assert len(results) == 2
-    assert results == [aggregated_experiment.analyze(data) for data in simulated_aggrs]
+    assert results == tuple(
+        aggregated_experiment.analyze(data) for data in simulated_aggrs)
 
 def test_experiment_simulate_map(
     simulation_experiment: tea_tasting.experiment.Experiment,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import functools
 import math
 from typing import TYPE_CHECKING, overload
 
@@ -158,7 +159,6 @@ def _get_row_aggregates(
 class _ResultRow:
     def __init__(self, data: Mapping[str, object]) -> None:
         self.data = data
-        self.casefold_keys = _casefold_keys(data)
 
     def __getitem__(self, key: str) -> object:
         if key in self.data:
@@ -168,16 +168,13 @@ class _ResultRow:
             raise KeyError(f"Ambiguous result column name: {key!r}")
         return self.data[result_key]
 
-
-def _casefold_keys(data: Mapping[str, object]) -> dict[str, str | None]:
-    casefold_keys: dict[str, str | None] = {}
-    for key in data:
-        casefold_key = key.casefold()
-        if casefold_key in casefold_keys:
-            casefold_keys[casefold_key] = None
-        else:
-            casefold_keys[casefold_key] = key
-    return casefold_keys
+    @functools.cached_property
+    def casefold_keys(self) -> dict[str, str | None]:
+        keys: dict[str, str | None] = {}
+        for key in self.data:
+            folded = key.casefold()
+            keys[folded] = None if folded in keys else key
+        return keys
 
 
 def _float(value: object) -> float:

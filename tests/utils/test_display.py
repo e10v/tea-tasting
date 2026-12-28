@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import builtins
 import textwrap
 from typing import TYPE_CHECKING
 import unittest.mock
 
+import marimo as mo
 import pandas as pd
 import pandas.testing
 import polars as pl
@@ -12,11 +12,12 @@ import polars.testing
 import pyarrow as pa
 import pytest
 
+import tea_tasting.experiment
+import tea_tasting.metrics
 import tea_tasting.utils.display
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
     from typing import Literal
 
 
@@ -327,19 +328,29 @@ def test_dicts_repr_mixin_with_defaults(
 def test_dicts_repr_mixin_with_keys(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
 ) -> None:
-    assert dicts_repr.with_keys(("c", "d")).default_keys == ("c", "d")
+    keys = ["c", "d"]
+    updated = dicts_repr.with_keys(keys)
+    keys.clear()
+    assert updated.default_keys == ("c", "d")
 
 def test_dicts_repr_mixin_with_max_rows(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
 ) -> None:
     assert dicts_repr.with_max_rows(42).default_max_rows == 42
 
-def test_dicts_repr_mixin_mime_marimo(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
+@pytest.mark.parametrize(
+    "results",
+    [
+        tea_tasting.experiment.SimulationResults((
+            tea_tasting.experiment.ExperimentResult(orders={"control": 1}),
+        )),
+        tea_tasting.metrics.MetricPowerResults(({"power": 0.8},)),
+    ],
+)
+def test_dicts_repr_mixin_display_marimo_tuple_results(
+    results: tea_tasting.utils.display.DictsReprMixin,
 ) -> None:
-    mime_type, data = dicts_repr._mime_()
-    assert mime_type == "text/html"
-    assert data.startswith("<marimo-ui-element")
+    assert "<marimo-table" in mo.as_html(results).text
 
 @pytest.mark.parametrize(
     ("align", "expected"),
@@ -349,36 +360,19 @@ def test_dicts_repr_mixin_mime_marimo(
         ("right", {"name": "right", "a": "right", "b": "right"}),
     ],
 )
-def test_dicts_repr_mixin_mime_marimo_text_justify_columns(
+def test_dicts_repr_mixin_display_marimo_text_justify_columns(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
     align: Literal["auto", "left", "right"],
     expected: dict[str, str],
 ) -> None:
-    class MockTable:
-        def _mime_(self) -> tuple[str, str]:
-            return "text/html", "<marimo-ui-element></marimo-ui-element>"
-    with unittest.mock.patch("marimo.ui.table", return_value=MockTable()) as table:
-        dicts_repr.with_defaults(align=align)._mime_()
+    with unittest.mock.patch("marimo.ui.table") as table:
+        dicts_repr.with_defaults(align=align)._display_()
     assert table.call_count == 1
     assert table.call_args.kwargs["text_justify_columns"] == expected
 
-def test_dicts_repr_mixin_mime_exception(
-    dicts_repr: tea_tasting.utils.display.DictsReprMixin,
-) -> None:
-    def import_side_effect(
-        name: str,
-        globals_: Mapping[str, object] | None = None,
-        locals_: Mapping[str, object] | None = None,
-        fromlist: Sequence[str] | None = None,
-        level: int = 0,
-    ) -> object:
-        if name == "marimo":
-            raise ImportError("No module named 'marimo'")
-        return builtins.__import__(name, globals_, locals_, fromlist, level)
-    with unittest.mock.patch("builtins.__import__", side_effect=import_side_effect):
-        mime_type, data = dicts_repr._mime_()
-    assert mime_type == "text/html"
-    assert data.startswith('<table class="dataframe"')
+def test_dicts_repr_mixin_display_marimo_empty() -> None:
+    result = tea_tasting.experiment.ExperimentPowerResult()
+    assert mo.as_html(result).text == result.to_html()
 
 def test_dicts_repr_mixin_repr_html(
     dicts_repr: tea_tasting.utils.display.DictsReprMixin,
