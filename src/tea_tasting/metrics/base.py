@@ -50,7 +50,6 @@ class MetricPowerResults(
     __slots__ = ()
     default_keys = ("power", "effect_size", "rel_effect_size", "n_obs")
 
-    @tea_tasting.utils._cache_method
     def to_dicts(self) -> tuple[dict[str, object], ...]:
         """Convert the results to a sequence of dictionaries."""
         return tuple(_result_to_dict(v) for v in self)

@@ -37,7 +37,6 @@ class MultipleComparisonsResults(
     )
     default_text_keys = ("comparison", "metric")
 
-    @tea_tasting.utils._cache_method
     def to_dicts(self) -> tuple[dict[str, object], ...]:
         """Convert the result to a sequence of dictionaries."""
         return tuple(
