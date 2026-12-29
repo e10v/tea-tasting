@@ -55,7 +55,7 @@ class AggrSpec(tea_tasting.utils.ReprMixin):  # noqa: D101
 
 
 class AggrSpecs(  # noqa: D101
-    tea_tasting.utils._ReadOnlyMapping[tuple[str, ...], AggrSpec],
+    tea_tasting.utils.ReadOnlyMapping[tuple[str, ...], AggrSpec],
     tea_tasting.utils.ReprMixin,
 ):
     def __init__(self, *aggr_specs: AggrSpec) -> None:
@@ -247,7 +247,7 @@ class Aggregate(tea_tasting.utils.ReprMixin):  # noqa: D101
 
 
 class Aggregates(  # noqa: D101
-    tea_tasting.utils._ReadOnlyMapping[tuple[str, ...], Aggregate],
+    tea_tasting.utils.ReadOnlyMapping[tuple[str, ...], Aggregate],
     tea_tasting.utils.ReprMixin,
 ):
     def __init__(

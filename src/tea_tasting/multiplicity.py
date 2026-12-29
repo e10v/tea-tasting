@@ -22,7 +22,7 @@ NO_NAME_COMPARISON = "-"
 
 class MultipleComparisonsResults(
     tea_tasting.utils.DictsReprMixin,
-    tea_tasting.utils._ReadOnlyMapping[
+    tea_tasting.utils.ReadOnlyMapping[
         Hashable, tea_tasting.experiment.ExperimentResult],
 ):
     """Read-only mapping of comparison keys to adjusted experiment results."""

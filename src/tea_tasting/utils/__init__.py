@@ -1,7 +1,7 @@
 """Useful functions and classes."""
 
 from tea_tasting.utils.checks import auto_check, check_scalar
-from tea_tasting.utils.collections import _ReadOnlyMapping
+from tea_tasting.utils.collections import ReadOnlyMapping
 from tea_tasting.utils.display import (
     DictsReprMixin,
     ReprMixin,
