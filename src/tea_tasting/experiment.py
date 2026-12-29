@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
 class ExperimentResult(
     tea_tasting.utils.DictsReprMixin,
-    tea_tasting.utils._ReadOnlyMapping[str, tea_tasting.metrics.MetricResult],
+    tea_tasting.utils.ReadOnlyMapping[str, tea_tasting.metrics.MetricResult],
 ):
     """Read-only mapping of metric names to results for a pair of variants."""
     default_keys = (
@@ -105,7 +105,7 @@ class ExperimentResult(
 
 class ExperimentResults(
     tea_tasting.utils.DictsReprMixin,
-    tea_tasting.utils._ReadOnlyMapping[tuple[Hashable, Hashable], ExperimentResult],
+    tea_tasting.utils.ReadOnlyMapping[tuple[Hashable, Hashable], ExperimentResult],
 ):
     """Read-only mapping of variant pairs to experiment results."""
     default_keys = (
@@ -148,7 +148,7 @@ class SimulationResults(tea_tasting.utils.DictsReprMixin, tuple[ExperimentResult
 
 class ExperimentPowerResult(
     tea_tasting.utils.DictsReprMixin,
-    tea_tasting.utils._ReadOnlyMapping[
+    tea_tasting.utils.ReadOnlyMapping[
         str, tea_tasting.metrics.MetricPowerResults[Any]],
 ):
     """Read-only mapping of metric names to power analysis results."""

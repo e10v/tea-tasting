@@ -38,6 +38,7 @@ nav:
     - Utilities:
       - Utilities: api/utils/index.md
       - Checks: api/utils/checks.md
+      - Collections: api/utils/collections.md
       - Display: api/utils/display.md
       - Num: api/utils/num.md
 
