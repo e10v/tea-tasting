@@ -147,9 +147,6 @@ def _cache_method[DictsReprMixinT: "DictsReprMixin", R](
 class DictsReprMixin(abc.ABC):
     """Representation and conversion of a sequence of dictionaries.
 
-    Built-in results cache their conversions. Copy the dictionaries or data frames
-    returned by `to_dicts`, `to_pandas`, or `to_polars` before modifying them.
-
     Default formatting rules:
 
     - If a name starts with `"rel_"` or equals to `"power"` consider it
@@ -180,7 +177,6 @@ class DictsReprMixin(abc.ABC):
         keys = dict.fromkeys(key for row in rows for key in row)
         return pa.table({key: pa.array(row.get(key) for row in rows) for key in keys})
 
-    @_cache_method
     def to_pandas(self) -> pd.DataFrame:
         """Convert the object to a Pandas DataFrame."""
         import pandas as pd  # noqa: PLC0415
@@ -612,7 +608,6 @@ class DictsReprMixin(abc.ABC):
         """Object HTML representation."""
         return self.to_html()
 
-    @_cache_method
     def __repr__(self) -> str:
         """Object representation."""
         return self.__str__()

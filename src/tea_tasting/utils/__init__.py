@@ -5,7 +5,6 @@ from tea_tasting.utils.collections import _ReadOnlyMapping
 from tea_tasting.utils.display import (
     DictsReprMixin,
     ReprMixin,
-    _cache_method,
     format_num,
     get_and_format_num,
 )

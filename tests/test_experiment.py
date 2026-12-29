@@ -322,9 +322,7 @@ def test_simulation_results_to_dicts(
     results: tea_tasting.experiment.ExperimentResults,
 ) -> None:
     simulations = tea_tasting.experiment.SimulationResults(results.values())
-    rows = simulations.to_dicts()
-    assert simulations.to_dicts() is rows
-    assert rows == (
+    assert simulations.to_dicts() == (
         {
             "metric": "metric_tuple",
             "control": 10,
