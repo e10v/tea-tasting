@@ -61,6 +61,9 @@ def test_sql_query_init_overrides(data_arrow: pa.Table) -> None:
 
 
 def test_sql_query_infers_dialect() -> None:
+    class BigQueryConnection:
+        pass
+
     class DuckDBConnection:
         pass
 
@@ -73,6 +76,7 @@ def test_sql_query_infers_dialect() -> None:
     class UnknownConnection:
         pass
 
+    BigQueryConnection.__module__ = "google.cloud.bigquery.dbapi.connection"
     DuckDBConnection.__module__ = "duckdb"
     ChDBConnection.__module__ = "chdb"
     MssqlConnection.__module__ = "pymssql"
@@ -81,6 +85,7 @@ def test_sql_query_infers_dialect() -> None:
     def dialect(connection: Any) -> str:
         return tea_tasting.backends.sql.SQLQuery("SELECT 1", connection).dialect
 
+    assert dialect(BigQueryConnection()) == "bigquery"
     assert dialect(DuckDBConnection()) == "duckdb"
     assert dialect(ChDBConnection()) == "clickhouse"
     assert dialect(MssqlConnection()) == "tsql"
