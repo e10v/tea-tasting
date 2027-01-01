@@ -521,12 +521,12 @@ def _col(col: str) -> sqlglot.exp.Column:
 
 
 def _infer_dialect(connection: object) -> str:
-    driver_name = connection.__class__.__module__.split(".", maxsplit=1)[0].lower()
+    module = connection.__class__.__module__.lower()
     for dialect in sorted(DIALECT_VAR):
-        if dialect in driver_name:
+        if dialect in module:
             return dialect
-    if driver_name == "chdb":
+    if "chdb" in module:
         return sqlglot.Dialects.CLICKHOUSE
-    if "mssql" in driver_name:
+    if "mssql" in module:
         return sqlglot.Dialects.TSQL
     return sqlglot.Dialects.POSTGRES
