@@ -22,7 +22,7 @@ SITE_URL = "https://tea-tasting.e10v.me/"
 
 GUIDES: dict[str, tuple[str, ...]] = {
     "user-guide": ("polars",),
-    "data-backends": ("ibis-framework[duckdb]", "polars"),
+    "data-backends": ("duckdb", "polars"),
     "power-analysis": (),
     "multiple-testing": ("polars",),
     "custom-metrics": (),

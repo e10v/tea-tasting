@@ -146,11 +146,17 @@ def set_config(
     """Update the global configuration with specified settings.
 
     Args:
-        aggr_nulls: How to handle nulls in aggregation queries. With `"auto"`
-            (default), samples with nulls may require a second query.
-            Use `"complete_cases"` to exclude incomplete rows per sample in one
-            query. Use `"assume_no_nulls"` to skip checks only when all required
-            values are present.
+        aggr_nulls: How to handle nulls in aggregation queries. Default is `"auto"`.
+
+            - `"auto"` computes statistics assuming no nulls and checks that
+                assumption in the same query. If it finds nulls, a second query
+                recalculates statistics only for the affected metrics. When all
+                metrics require the same columns, one query is enough.
+            - `"complete_cases"` uses one query. As with `"auto"`, each metric
+                skips rows with a null in any column it requires.
+            - `"assume_no_nulls"` runs one query without checking for nulls.
+                Use this option only if all required values are present.
+
         alpha: Significance level. Default is 0.05.
         alternative: Alternative hypothesis:
 
@@ -220,11 +226,17 @@ def config_context(
     """A context manager that temporarily modifies the global configuration.
 
     Args:
-        aggr_nulls: How to handle nulls in aggregation queries. With `"auto"`
-            (default), samples with nulls may require a second query.
-            Use `"complete_cases"` to exclude incomplete rows per sample in one
-            query. Use `"assume_no_nulls"` to skip checks only when all required
-            values are present.
+        aggr_nulls: How to handle nulls in aggregation queries. Default is `"auto"`.
+
+            - `"auto"` computes statistics assuming no nulls and checks that
+                assumption in the same query. If it finds nulls, a second query
+                recalculates statistics only for the affected metrics. When all
+                metrics require the same columns, one query is enough.
+            - `"complete_cases"` uses one query. As with `"auto"`, each metric
+                skips rows with a null in any column it requires.
+            - `"assume_no_nulls"` runs one query without checking for nulls.
+                Use this option only if all required values are present.
+
         alpha: Significance level. Default is 0.05.
         alternative: Alternative hypothesis:
 

@@ -21,9 +21,9 @@ tea-tasting is a Python package for the statistical analysis of A/B tests featur
 - Simulated experiments, including A/A tests.
 - Pretty representation of analysis results: rounding to significant digits, rendering in terminals, Jupyter/IPython, and marimo notebooks, serialization to Markdown, and conversion to pandas and Polars DataFrames.
 
-tea-tasting calculates statistics directly within data backends such as BigQuery, ClickHouse, PostgreSQL, Snowflake, Trino, and many other backends supported by [Ibis](https://github.com/ibis-project/ibis). This approach eliminates the need to import granular data into a Python environment.
+tea-tasting calculates statistics directly within data backends such as BigQuery, ClickHouse, PostgreSQL, Snowflake, Trino, and many other backends whose SQL dialects [SQLGlot](https://github.com/tobymao/sqlglot) supports. This approach eliminates the need to import granular data into a Python environment.
 
-tea-tasting also accepts dataframes supported by [Narwhals](https://github.com/narwhals-dev/narwhals): cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, PySpark.
+tea-tasting also accepts [Ibis](https://github.com/ibis-project/ibis) tables and DataFrames supported by [Narwhals](https://github.com/narwhals-dev/narwhals). Narwhals provides a common interface for cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, and PySpark.
 
 ## Installation
 
@@ -37,12 +37,6 @@ Or with pip:
 
 ```bash
 pip install tea-tasting
-```
-
-To use Ibis data backends, [install Ibis](https://ibis-project.org/install) with the extra for your backend, such as:
-
-```bash
-uv add 'ibis-framework[duckdb]'
 ```
 
 ## Basic example
