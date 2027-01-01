@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "ibis-framework[duckdb]",
+#     "duckdb",
 #     "marimo",
 #     "polars",
 #     "tea-tasting",
@@ -23,27 +23,24 @@ def _(mo):
 
     ## Intro
 
-    tea-tasting supports a wide range of data backends such as BigQuery, ClickHouse, PostgreSQL, Snowflake, Trino, and many other backends supported by [Ibis](https://github.com/ibis-project/ibis). Ibis is a DataFrame API to various data backends.
+    tea-tasting works with BigQuery, ClickHouse, PostgreSQL, Snowflake, Trino, and other backends whose SQL dialects [SQLGlot](https://github.com/tobymao/sqlglot) supports.
 
     Many statistical tests, such as t-test and z-test, require only aggregated data for analysis. For these tests, tea-tasting retrieves only aggregated statistics like mean and variance instead of downloading all detailed data.
 
     For example, if the raw experimental data are stored in ClickHouse, it's faster and more efficient to calculate counts, averages, variances, and covariances directly in ClickHouse rather than fetching granular data and performing aggregations in a Python environment.
 
-    tea-tasting also accepts dataframes supported by [Narwhals](https://github.com/narwhals-dev/narwhals): cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, PySpark. Narwhals is a compatibility layer between dataframe libraries.
+    tea-tasting also accepts Ibis tables and DataFrames supported by [Narwhals](https://github.com/narwhals-dev/narwhals). Narwhals provides a common interface for cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, and PySpark.
 
-    This guide:
-
-    - Shows how to use tea-tasting with a data backend of your choice for the analysis of an experiment.
-    - Explains some internals of how tea-tasting uses Ibis to work with data backends.
+    This guide shows you how to analyze an experiment with tea-tasting and the data backend of your choice.
 
     ## Demo database
 
     /// admonition | Note
 
-    This guide uses [DuckDB](https://github.com/duckdb/duckdb), an in-process analytical database, and [Polars](https://github.com/pola-rs/polars) as example backends. Ibis is optional in tea-tasting, so install Ibis with the DuckDB extra and Polars in addition to tea-tasting to reproduce the examples:
+    This guide uses [DuckDB](https://github.com/duckdb/duckdb), an in-process analytical database, and [Polars](https://github.com/pola-rs/polars). To run the examples, install both packages alongside tea-tasting.
 
     ```bash
-    uv add 'ibis-framework[duckdb]' polars
+    uv add duckdb polars
     ```
 
     ///
@@ -55,14 +52,14 @@ def _(mo):
 @app.cell
 def _():
     import duckdb
-    import ibis
     import polars as pl
     import tea_tasting as tt
 
     users_data = tt.make_users_data(rng=42)
-    con = ibis.duckdb.connect()
-    con.create_table("users_data", users_data)
-    return con, duckdb, ibis, pl, tt, users_data
+    con = duckdb.connect()
+    _ = con.register("users_data_arrow", users_data)
+    _ = con.execute("CREATE TABLE users_data AS SELECT * FROM users_data_arrow")
+    return con, duckdb, pl, tt, users_data
 
 
 @app.cell(hide_code=True)
@@ -70,103 +67,62 @@ def _(mo):
     mo.md(r"""
     In the example above:
 
-    - Function `tt.make_users_data` returns a PyArrow Table with example experimental data.
-    - Function `ibis.duckdb.connect` creates an in-process DuckDB database.
-    - Method `con.create_table` creates and populates a table in the database based on the PyArrow Table.
+    - `tt.make_users_data` returns a PyArrow table with simulated experiment data.
+    - `duckdb.connect` creates an in-process DuckDB database.
+    - `con.register` makes the PyArrow table available to DuckDB as `users_data_arrow`.
+    - `con.execute` runs the SQL statement that copies the data into a new DuckDB table named `users_data`.
 
-    See the [Ibis documentation on how to create connections](https://ibis-project.org/reference/connection) to other data backends.
-
-    ## Querying experimental data
-
-    The `con.create_table` method in the example above returns an Ibis Table that can already be used for experiment analysis. But let's see how to use an SQL query to create an Ibis Table:
+    Let's see the first 5 rows:
     """)
 
 
 @app.cell
 def _(con):
-    data = con.sql("select * from users_data")
-    data
-    return (data,)
+    con.sql("SELECT * FROM users_data LIMIT 5").show()
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    It's a very simple query. In the real world, you might need to use joins, aggregations, and CTEs to get the data. You can define any SQL query supported by your data backend and use it to create an Ibis Table.
+    This dataset simulates an A/B test for an online store. Each row represents one user.
 
-    Keep in mind that tea-tasting assumes that:
-
-    - Data is grouped by randomization units, such as individual users.
-    - There is a column indicating the variant of the A/B test (typically labeled as A, B, etc.).
-    - All necessary columns for metric calculations (like the number of orders, revenue, etc.) are included in the table.
-
-    Ibis Table is a lazy object. It doesn't fetch the data when created. You can use Ibis DataFrame API to query the table and fetch the result:
-    """)
-
-
-@app.cell
-def _(data, ibis):
-    ibis.options.interactive = True
-    print(data.head(5))
-
-    ibis.options.interactive = False
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Ibis example
-
-    To better understand what Ibis does, let's consider the example with grouping and aggregation by variants:
-    """)
-
-
-@app.cell
-def _(data):
-    aggr_data = data.group_by("variant").aggregate(
-        sessions_per_user=data.sessions.mean(),
-        orders_per_session=data.orders.mean() / data.sessions.mean(),
-        orders_per_user=data.orders.mean(),
-        revenue_per_user=data.revenue.mean(),
-    )
-    aggr_data
-    return (aggr_data,)
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    `aggr_data` is another Ibis Table defined as a query over the previously defined `data`. Let's fetch the result:
-    """)
-
-
-@app.cell
-def _(aggr_data, ibis):
-    ibis.options.interactive = True
-    print(aggr_data)
-
-    ibis.options.interactive = False
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    Internally, Ibis compiles a Table to an SQL query supported by the backend:
-    """)
-
-
-@app.cell
-def _(aggr_data):
-    print(aggr_data.compile(pretty=True))
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    See [Ibis documentation](https://ibis-project.org/tutorials/getting_started) for more details.
+    - `user`: The user's unique identifier.
+    - `variant`: The variant assigned to the user (0 or 1).
+    - `sessions`: The user's total number of sessions.
+    - `orders`: The user's total number of orders.
+    - `revenue`: The total revenue generated by the user.
 
     ## Experiment analysis
 
+    Suppose we want to compare the two variants on four metrics.
+
+    - Average number of sessions per user.
+    - Average number of orders per session.
+    - Average number of orders per user.
+    - Average revenue per user.
+
+    The following SQL query calculates all four metrics for each variant.
+    """)
+
+
+@app.cell
+def _(con):
+    con.sql("""\
+        SELECT
+            variant,
+            AVG(sessions) AS sessions_per_user,
+            AVG(orders) / AVG(sessions) AS orders_per_session,
+            AVG(orders) AS orders_per_user,
+            AVG(revenue) AS revenue_per_user
+        FROM users_data
+        GROUP BY variant
+        ORDER BY variant
+    """).show()
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     The example above shows how to query metric averages. But for statistical inference, this is not enough. For example, t-test and z-test also require the number of rows and variances. Additionally, analysis of ratio metrics and variance reduction with CUPED require covariances.
 
     Querying all the required statistics manually can be a daunting and error-prone task. But don't worry—tea-tasting does this work for you. You just need to specify the metrics:
@@ -174,16 +130,17 @@ def _(mo):
 
 
 @app.cell
-def _(data, tt):
+def _(con, tt):
+    query = tt.SQLQuery("SELECT * FROM users_data", con)
     experiment = tt.Experiment(
         sessions_per_user=tt.Mean("sessions"),
         orders_per_session=tt.RatioOfMeans("orders", "sessions"),
         orders_per_user=tt.Mean("orders"),
         revenue_per_user=tt.Mean("revenue"),
     )
-    result = experiment.analyze(data)
+    result = experiment.analyze(query)
     result
-    return (experiment,)
+    return experiment, query
 
 
 @app.cell(hide_code=True)
@@ -191,25 +148,45 @@ def _(mo):
     mo.md(r"""
     In the example above, tea-tasting fetches all the required statistics with a single query and then uses them to analyze the experiment.
 
+    [`tt.SQLQuery`](https://tea-tasting.e10v.me/api/backends/sql/#tea_tasting.backends.sql.SQLQuery) lets you use an SQL query as the data source for your experiment. Only `query` and `connection` are required.
+
+    - `query`: An SQL query as a string or an expression built with SQLGlot.
+    - `connection`: A DB-API connection or cursor that conforms to PEP 249.
+    - `dialect`: The SQLGlot dialect. If you pass `None`, tea-tasting infers the dialect from `connection`.
+    - `var`: How to calculate the sample variance. Use `True` for SQLGlot's variance function, `False` for a fallback expression, or a string to specify a function by name. With `None`, tea-tasting chooses the calculation based on `dialect`.
+    - `cov`: How to calculate the sample covariance. Use `True` for SQLGlot's covariance function, `False` for a fallback expression, or a string to specify a function by name. With `None`, tea-tasting chooses the calculation based on `dialect`.
+    - `chunk_size`: The number of rows to fetch at a time. The `select` method uses this setting only when the cursor can't fetch Arrow data directly. Set it to `None` to fetch all rows at once.
+
     Some statistical methods, like bootstrap, require granular data for analysis. In this case, tea-tasting fetches the detailed data as well.
+
+    /// admonition | Note
+
+    Before tea-tasting 3.0, you needed [Ibis](https://github.com/ibis-project/ibis) to retrieve aggregated statistics from an SQL backend. We now recommend `tt.SQLQuery`. If you prefer Ibis, you can still pass Ibis tables directly to tea-tasting.
+
+    ///
 
     ## Null values in aggregation queries
 
-    By default, each metric based on aggregated statistics uses only rows with non-null values in all the columns it requires. For example, a user with a known number of orders and a missing number of sessions contributes to `orders_per_user` but not to `orders_per_session`.
+    By default, tea-tasting checks for missing values (`NULL`) separately for each metric. If any value a metric needs is missing, tea-tasting skips the entire row for that metric. Other metrics can still use the row.
 
-    Use `aggr_nulls` in `Experiment.analyze` or `Experiment.solve_power` to control how tea-tasting queries these statistics.
+    For example, suppose 100 users in one variant placed 120 orders. The only missing value is the session count for a user who placed 3 orders.
 
-    - `"auto"` (default) uses one query when all metrics require the same set of columns. For different sets of columns, the first query computes shared statistics and counts complete rows for each set. If any counts differ from the total row count, a second query recomputes statistics for the affected sets only.
-    - `"complete_cases"` excludes incomplete rows separately for each set of columns in a single query. Choose this option if you expect nulls or want to avoid a second query.
-    - `"assume_no_nulls"` computes shared statistics in a single query without checking for nulls. Use this option only if you know that all required values are present. Otherwise, counts and statistics can refer to different rows and give incorrect results.
+    - For `orders_per_user`, tea-tasting divides all 120 orders by 100 users. This metric doesn't require the session count.
+    - For `orders_per_session`, tea-tasting excludes that user's 3 orders and divides the remaining 117 orders by the total number of sessions for the other 99 users. This way, both totals cover the same users.
 
-    For example, to handle nulls in one aggregation query, use `"complete_cases"`.
+    Use `aggr_nulls` in `Experiment.analyze` or `Experiment.solve_power` to control how tea-tasting handles missing values in aggregation queries.
+
+    - `"auto"` (default) computes statistics assuming no nulls and checks that assumption in the same query. If it finds nulls, a second query recalculates statistics only for the affected metrics. When all metrics require the same columns, one query is enough.
+    - `"complete_cases"` filters rows separately for each metric in a single query. It includes a row only if all the values that metric needs are present, just as `"auto"` does.
+    - `"assume_no_nulls"` runs one query without checking for missing values. Use this option only if you know that all required values are present. Otherwise, statistics for the same metric can include different users and give incorrect results.
+
+    If you expect missing values and want to avoid a second query, set `aggr_nulls="complete_cases"`.
     """)
 
 
 @app.cell
-def _(data, experiment):
-    result_complete = experiment.analyze(data, aggr_nulls="complete_cases")
+def _(experiment, query):
+    result_complete = experiment.analyze(query, aggr_nulls="complete_cases")
 
 
 @app.cell(hide_code=True)
@@ -219,16 +196,30 @@ def _(mo):
 
     ## Example with CUPED
 
-    An example of a slightly more complicated analysis using variance reduction with CUPED:
+    CUPED uses data from before the experiment to reduce the variance of treatment effect estimates. For example, a user's past session count can help predict how many sessions they'll have during the experiment.
+
+    Let's repeat the analysis with the same random seed. Setting `covariates=True` in `tt.make_users_data` adds three columns with each user's session count, order count, and revenue before the experiment.
     """)
 
 
 @app.cell
 def _(con, tt):
     users_data_cuped = tt.make_users_data(rng=42, covariates=True)
-    con.create_table("users_data_cuped", users_data_cuped)
+    _ = con.register("users_data_cuped_arrow", users_data_cuped)
+    _ = con.execute("CREATE TABLE users_data_cuped AS SELECT * FROM users_data_cuped_arrow")
+    con.sql("SELECT * FROM users_data_cuped LIMIT 5").show()
 
-    data_cuped = con.sql("select * from users_data_cuped")
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Include the covariate columns in your SQL query. For `tt.Mean`, pass the name of the corresponding covariate column as the second argument. For `tt.RatioOfMeans`, use `numer_covariate` and `denom_covariate` to define the same ratio for the period before the experiment.
+    """)
+
+
+@app.cell
+def _(con, tt):
+    query_cuped = tt.SQLQuery("SELECT * FROM users_data_cuped", con)
     experiment_cuped = tt.Experiment(
         sessions_per_user=tt.Mean("sessions", "sessions_covariate"),
         orders_per_session=tt.RatioOfMeans(
@@ -240,16 +231,20 @@ def _(con, tt):
         orders_per_user=tt.Mean("orders", "orders_covariate"),
         revenue_per_user=tt.Mean("revenue", "revenue_covariate"),
     )
-    result_cuped = experiment_cuped.analyze(data_cuped)
+    result_cuped = experiment_cuped.analyze(query_cuped)
     result_cuped
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    DuckDB computes the additional variances and covariances for CUPED in the same query. As before, tea-tasting fetches only aggregated statistics.
+
+    In this example, CUPED narrows the 95% confidence interval for the relative effect on sessions per user from `[-3.7%, 2.5%]` to `[-3.2%, 1.9%]`.
+
     ## Polars example
 
-    Here’s an example of how to analyze data using a Polars DataFrame:
+    Let's reuse the four metrics we defined earlier. This time, we'll pass a Polars DataFrame straight to `experiment.analyze`.
     """)
 
 
@@ -264,7 +259,7 @@ def _(mo):
     mo.md(r"""
     ## DuckDB relation example
 
-    Here’s an example of how to analyze data using a DuckDB relation directly:
+    DuckDB relations work the same way. Let's create one from `users_data` and compare the results with those we got using `tt.SQLQuery`.
     """)
 
 

@@ -79,15 +79,14 @@ def read_aggregates(
         aggr_nulls: How to handle nulls in aggregation queries.
             If `None`, use the global setting (default `"auto"`).
 
-            - `"auto"` uses complete cases for a single sample. For multiple
-                samples, the first query computes shared statistics and counts
-                complete rows per sample. A second query recomputes statistics
-                only for samples with missing values.
-            - `"complete_cases"` computes all statistics in one query. Each
-                sample includes only rows where all its required columns are
-                non-null.
-            - `"assume_no_nulls"` computes shared statistics in one query without
-                checking for nulls. Missing values can lead to incorrect results.
+            - `"auto"` computes statistics assuming no nulls and checks that
+                assumption in the same query. If it finds nulls, a second query
+                recalculates statistics only for the affected specifications.
+                One query is enough if all specifications require the same columns.
+            - `"complete_cases"` uses one query. As with `"auto"`, each specification
+                skips rows with a null in any column it requires.
+            - `"assume_no_nulls"` runs one query without checking for nulls.
+                Use this option only if all required values are present.
 
     Returns:
         Aggregated statistics.

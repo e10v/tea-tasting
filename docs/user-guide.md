@@ -14,12 +14,6 @@ Or with pip:
 pip install tea-tasting
 ```
 
-To use Ibis data backends, [install Ibis](https://ibis-project.org/install) with the extra for your backend, such as:
-
-```bash
-uv add 'ibis-framework[duckdb]'
-```
-
 Install Pandas or Polars to serialize analysis results as a Pandas DataFrame or a Polars DataFrame, respectively. These packages are not installed with tea-tasting by default.
 
 ## Basic usage
@@ -79,10 +73,11 @@ revenue: [[9.17,6.43,7.94,15.93,7.14,...,0,0,0,0,17.16]]
 
 You can control the return type using the `return_type` parameter. The other possible output types are Pandas DataFrame and Polars DataFrame. They require the Pandas and Polars packages, respectively.
 
-tea-tasting can process data in the form of an Ibis Table or a DataFrame supported by Narwhals:
+tea-tasting accepts a `tt.SQLQuery` object, an Ibis table, or a DataFrame supported by Narwhals.
 
-- [Ibis](https://github.com/ibis-project/ibis) is an optional DataFrame API for various data backends. It supports many backends, including BigQuery, ClickHouse, PostgreSQL, Snowflake, Trino, and others. You can write an SQL query, [wrap](https://ibis-project.org/how-to/extending/sql#backend.sql) it as an Ibis Table, and pass it to tea-tasting.
-- [Narwhals](https://github.com/narwhals-dev/narwhals) is a compatibility layer between dataframe libraries. It supports cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, PySpark dataframes. You can use any of these dataframes as an input to tea-tasting.
+- [`tt.SQLQuery`](api/backends/sql.md#tea_tasting.backends.sql.SQLQuery) is the recommended interface for SQL databases. It takes an SQL query and a DB-API connection or cursor. tea-tasting uses [SQLGlot](https://github.com/tobymao/sqlglot) to generate SQL for BigQuery, ClickHouse, PostgreSQL, Snowflake, Trino, and other backends.
+- [Ibis](https://github.com/ibis-project/ibis) is an optional DataFrame API for various data backends. You can pass an Ibis table directly to tea-tasting.
+- [Narwhals](https://github.com/narwhals-dev/narwhals) is a compatibility layer between DataFrame libraries. It supports cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, and PySpark.
 
 Many statistical tests, such as t-test and z-test, require only aggregated data for analysis. For these tests, tea-tasting retrieves only aggregated statistics like mean and variance instead of downloading all detailed data. See more details in the [guide on data backends](data-backends.md).
 
