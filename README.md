@@ -25,6 +25,8 @@ tea-tasting calculates statistics directly within data backends such as BigQuery
 
 tea-tasting also accepts [Ibis](https://github.com/ibis-project/ibis) tables and DataFrames supported by [Narwhals](https://github.com/narwhals-dev/narwhals). Narwhals provides a common interface for cuDF, Daft, Dask, DuckDB, Modin, pandas, Polars, PyArrow, and PySpark.
 
+For more background, read the [introduction to tea-tasting](https://e10v.me/tea-tasting-analysis-of-experiments/) or see [how tea-tasting compares with Pingouin, statsmodels, and SciPy](https://e10v.me/python-packages-for-ab-test-analysis/) for A/B test analysis.
+
 ## Installation
 
 Install with [uv](https://docs.astral.sh/uv/):
