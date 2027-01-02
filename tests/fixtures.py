@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,7 @@ from tests._helpers import _expected_aggr
 
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable
+    from collections.abc import Hashable, Iterator
 
     import narwhals.typing
     import pandas as pd
@@ -75,15 +76,22 @@ def data_sql_duckdb(data_arrow: pa.Table) -> tea_tasting.backends.sql.SQLQuery:
     return tea_tasting.backends.sql.SQLQuery("SELECT * FROM data ORDER BY user", conn)
 
 @pytest.fixture
-def data_sql_sqlite(data_arrow: pa.Table) -> tea_tasting.backends.sql.SQLQuery:
-    conn = sqlite3.connect(":memory:")
-    conn.execute(
+def sqlite_conn() -> Iterator[sqlite3.Connection]:
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        yield conn
+
+@pytest.fixture
+def data_sql_sqlite(
+    data_arrow: pa.Table,
+    sqlite_conn: sqlite3.Connection,
+) -> tea_tasting.backends.sql.SQLQuery:
+    sqlite_conn.execute(
         "CREATE TABLE data ("
         "user INTEGER, variant INTEGER, sessions INTEGER, "
         "orders INTEGER, revenue REAL"
         ")",
     )
-    conn.executemany(
+    sqlite_conn.executemany(
         "INSERT INTO data VALUES (?, ?, ?, ?, ?)",
         (
             (
@@ -96,7 +104,9 @@ def data_sql_sqlite(data_arrow: pa.Table) -> tea_tasting.backends.sql.SQLQuery:
             for row in data_arrow.to_pylist()
         ),
     )
-    return tea_tasting.backends.sql.SQLQuery("SELECT * FROM data ORDER BY user", conn)
+    return tea_tasting.backends.sql.SQLQuery(
+        "SELECT * FROM data ORDER BY user", sqlite_conn,
+    )
 
 @pytest.fixture(params=_IBIS_DATA)
 def data_ibis(request: pytest.FixtureRequest) -> ibis.Table:
