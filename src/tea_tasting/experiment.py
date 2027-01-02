@@ -455,14 +455,14 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             for metric in self.metrics.values():
                 if isinstance(metric, tea_tasting.metrics.MetricBaseAggregated):
                     aggr_spec = metric.aggr_spec
-                    gran_cols |= (
-                        set(aggr_spec.mean_cols) |
-                        set(aggr_spec.var_cols) |
-                        set(itertools.chain.from_iterable(aggr_spec.cov_cols)) |
-                        set(aggr_spec.all_cols)
+                    gran_cols.update(
+                        aggr_spec.mean_cols,
+                        aggr_spec.var_cols,
+                        itertools.chain.from_iterable(aggr_spec.cov_cols),
+                        aggr_spec.all_cols,
                     )
                 elif isinstance(metric, tea_tasting.metrics.MetricBaseGranular):
-                    gran_cols |= set(metric.cols)
+                    gran_cols.update(metric.cols)
                 else:
                     gran_cols = set()
                     break
@@ -515,7 +515,7 @@ class Experiment(tea_tasting.utils.ReprMixin):  # noqa: D101
             if isinstance(metric, tea_tasting.metrics.MetricBaseAggregated):
                 metric_specs.append(metric.aggr_spec)
             if isinstance(metric, tea_tasting.metrics.MetricBaseGranular):
-                gran_cols |= set(metric.cols)
+                gran_cols.update(metric.cols)
 
         aggregated_data = tea_tasting.data.read_aggregates(
             data,

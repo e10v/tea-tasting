@@ -555,11 +555,11 @@ def _make_data(
             orders_covariate = _avg_by_groups(orders_covariate, user)
             revenue_covariate = _avg_by_groups(revenue_covariate, user)
 
-        data |= {
-            "sessions_covariate": sessions_covariate,
-            "orders_covariate": orders_covariate,
-            "revenue_covariate": revenue_covariate.round(2),
-        }
+        data.update(
+            sessions_covariate=sessions_covariate,
+            orders_covariate=orders_covariate,
+            revenue_covariate=revenue_covariate.round(2),
+        )
 
     if return_type == "pandas":
         import pandas as pd  # noqa: PLC0415
