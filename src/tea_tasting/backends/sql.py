@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, overload
 
 import sqlglot
@@ -139,6 +140,8 @@ _SUBQUERY = "__subquery__"
 _CENTERED_SQUARE = "__centered_square__{}__{}__"
 _CENTERED_PRODUCT = "__centered_product__{}__{}__{}__"
 
+_logger = logging.getLogger(__name__)
+
 
 class SQLQuery(BaseTable):  # noqa: D101
     def __init__(
@@ -153,6 +156,7 @@ class SQLQuery(BaseTable):  # noqa: D101
         var: bool | str | None = None,
         cov: bool | str | None = None,
         chunk_size: int | None = 100_000,
+        log_level: int | None = None,
     ) -> None:
         """SQL query adapter.
 
@@ -169,12 +173,16 @@ class SQLQuery(BaseTable):  # noqa: D101
             chunk_size: Chunk size for fetching data. Used only in the `select`
                 method when the cursor does not fetch Arrow directly. If `None`,
                 fetch all rows.
+            log_level: Log each formatted SQL statement before execution at this
+                level, such as `logging.DEBUG` or `logging.INFO`, using the
+                `tea_tasting.backends.sql` logger. If `None`, disable SQL logging.
         """
         tea_tasting.utils.check_scalar(query, "query", typ=str | sqlglot.exp.Query)
         tea_tasting.utils.check_scalar(var, "var", typ=bool | str | None)
         tea_tasting.utils.check_scalar(cov, "cov", typ=bool | str | None)
         if chunk_size is not None:
             tea_tasting.utils.check_scalar(chunk_size, "chunk_size", typ=int, gt=0)
+        tea_tasting.utils.check_scalar(log_level, "log_level", typ=int | None)
 
         self.connection = connection
         self.dialect = (
@@ -184,6 +192,7 @@ class SQLQuery(BaseTable):  # noqa: D101
         self.var = DIALECT_VAR.get(self.dialect, True) if var is None else var
         self.cov = DIALECT_COV.get(self.dialect, True) if cov is None else cov
         self.chunk_size = chunk_size
+        self.log_level = log_level
         self.query = (
             sqlglot.parse_one(query, dialect=self.dialect).assert_is(sqlglot.exp.Query)
             if isinstance(query, str) else query.copy()
@@ -210,6 +219,7 @@ class SQLQuery(BaseTable):  # noqa: D101
             var=self.var,
             cov=self.cov,
             chunk_size=self.chunk_size,
+            log_level=self.log_level,
         )
 
     def select(self, *cols: str) -> pa.Table:
@@ -226,9 +236,7 @@ class SQLQuery(BaseTable):  # noqa: D101
             exprs = (_col(col) for col in cols)
             query = sqlglot.exp.select(*exprs).from_(query.subquery(_SUBQUERY))
         with tea_tasting.backends._executor.Executor(self.connection) as executor:
-            return executor.execute(
-                query.sql(dialect=self.dialect),
-            ).to_arrow(self.chunk_size)
+            return executor.execute(self._render_sql(query)).to_arrow(self.chunk_size)
 
     def select_col_unique(self, col: str) -> list[Hashable]:
         """Select unique column values.
@@ -239,12 +247,11 @@ class SQLQuery(BaseTable):  # noqa: D101
         Returns:
             Unique column values.
         """
+        query = sqlglot.exp.select(
+            sqlglot.exp.Distinct(expressions=[_col(col)]),
+        ).from_(self.query.copy().subquery(_SUBQUERY))
         with tea_tasting.backends._executor.Executor(self.connection) as executor:
-            return executor.execute(
-                 sqlglot.exp.select(sqlglot.exp.Distinct(expressions=[_col(col)]))
-                    .from_(self.query.copy().subquery(_SUBQUERY))
-                    .sql(dialect=self.dialect),
-            ).to_list()
+            return executor.execute(self._render_sql(query)).to_list()
 
     def group_by(self, by: str) -> SQLQueryGroupBy:
         """Group table by a column.
@@ -270,6 +277,13 @@ class SQLQuery(BaseTable):  # noqa: D101
             Aggregated statistics.
         """
         return _aggregate(self, aggr_specs)
+
+    def _render_sql(self, query: sqlglot.exp.Query) -> str:
+        if self.log_level is None or not _logger.isEnabledFor(self.log_level):
+            return query.sql(dialect=self.dialect)
+        sql = query.sql(dialect=self.dialect, pretty=True)
+        _logger.log(self.log_level, "\n%s", sql)
+        return sql
 
 
 class SQLQueryGroupBy(BaseTableGroupBy):  # noqa: D101
@@ -342,7 +356,7 @@ def _aggregate(
         query = query.group_by(_col(group_col))
 
     with tea_tasting.backends._executor.Executor(sql_query.connection) as executor:
-        data = executor.execute(query.sql(dialect=sql_query.dialect)).to_dicts()
+        data = executor.execute(sql_query._render_sql(query)).to_dicts()
     return _get_aggregates(data, aggr_specs, group_col)
 
 

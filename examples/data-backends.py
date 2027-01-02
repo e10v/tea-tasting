@@ -156,6 +156,7 @@ def _(mo):
     - `var`: How to calculate the sample variance. Use `True` for SQLGlot's variance function, `False` for a fallback expression, or a string to specify a function by name. With `None`, tea-tasting chooses the calculation based on `dialect`.
     - `cov`: How to calculate the sample covariance. Use `True` for SQLGlot's covariance function, `False` for a fallback expression, or a string to specify a function by name. With `None`, tea-tasting chooses the calculation based on `dialect`.
     - `chunk_size`: The number of rows to fetch at a time. The `select` method uses this setting only when the cursor can't fetch Arrow data directly. Set it to `None` to fetch all rows at once.
+    - `log_level` sets the Python logging level for SQL statements. The default (`None`) disables SQL logging.
 
     Some statistical methods, like bootstrap, require granular data for analysis. In this case, tea-tasting fetches the detailed data as well.
 
@@ -164,6 +165,54 @@ def _(mo):
     Before tea-tasting 3.0, you needed [Ibis](https://github.com/ibis-project/ibis) to retrieve aggregated statistics from an SQL backend. We now recommend `tt.SQLQuery`. If you prefer Ibis, you can still pass Ibis tables directly to tea-tasting.
 
     ///
+
+    ## Inspect the generated SQL
+
+    To see the SQL that tea-tasting sends to your database, configure Python logging and pass a level such as `logging.INFO` or `logging.DEBUG` to `tt.SQLQuery`. tea-tasting uses the `tea_tasting.backends.sql` logger.
+    """)
+
+
+@app.cell
+def _(con, experiment, tt):
+    import logging
+
+    logging.basicConfig(level=logging.INFO)
+    logged_query = tt.SQLQuery("SELECT * FROM users_data", con, log_level=logging.INFO)
+    _ = experiment.analyze(logged_query)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    For this experiment, tea-tasting generates the following DuckDB query to calculate statistics for all four metrics.
+
+    ```sql
+    SELECT
+      variant,
+      COUNT(*) AS __count__0__,
+      AVG(CAST(orders AS DOUBLE)) AS __mean__0__orders__,
+      AVG(CAST(revenue AS DOUBLE)) AS __mean__0__revenue__,
+      AVG(CAST(sessions AS DOUBLE)) AS __mean__0__sessions__,
+      VARIANCE(CAST(orders AS DOUBLE)) AS __var__0__orders__,
+      VARIANCE(CAST(revenue AS DOUBLE)) AS __var__0__revenue__,
+      VARIANCE(CAST(sessions AS DOUBLE)) AS __var__0__sessions__,
+      COVAR_SAMP(CAST(orders AS DOUBLE), CAST(sessions AS DOUBLE)) AS __cov__0__orders__sessions__,
+      COUNT(CASE WHEN NOT sessions IS NULL THEN 1 ELSE NULL END) AS __count__1__,
+      COUNT(CASE WHEN NOT orders IS NULL AND NOT sessions IS NULL THEN 1 ELSE NULL END) AS __count__2__,
+      COUNT(CASE WHEN NOT orders IS NULL THEN 1 ELSE NULL END) AS __count__3__,
+      COUNT(CASE WHEN NOT revenue IS NULL THEN 1 ELSE NULL END) AS __count__4__
+    FROM (
+      SELECT
+        *
+      FROM users_data
+    ) AS __subquery__
+    GROUP BY
+      variant
+    ```
+
+    The `COUNT(CASE WHEN …)` expressions check for missing values in the columns each metric uses. The next section explains when tea-tasting runs a second query.
+
+    tea-tasting logs each formatted statement before execution, so you can inspect it even if the database rejects it.
 
     ## Null values in aggregation queries
 

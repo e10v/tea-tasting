@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,15 @@ if TYPE_CHECKING:
 pytest_plugins = ("tests.fixtures",)
 
 
+@pytest.fixture
+def traced_sqlite(
+    sqlite_conn: sqlite3.Connection,
+) -> tuple[sqlite3.Connection, list[str]]:
+    statements: list[str] = []
+    sqlite_conn.set_trace_callback(statements.append)
+    return sqlite_conn, statements
+
+
 def test_sql_query_init(data_sql_duckdb: tea_tasting.backends.sql.SQLQuery) -> None:
     assert data_sql_duckdb.query.sql(dialect="duckdb") == (
         'SELECT * FROM data ORDER BY "user"'
@@ -30,6 +40,7 @@ def test_sql_query_init(data_sql_duckdb: tea_tasting.backends.sql.SQLQuery) -> N
     assert data_sql_duckdb.var is True
     assert data_sql_duckdb.cov is True
     assert data_sql_duckdb.chunk_size == 100_000
+    assert data_sql_duckdb.log_level is None
 
 
 def test_sql_query_init_sqlglot_query(data_arrow: pa.Table) -> None:
@@ -130,11 +141,10 @@ def test_sql_query_aggregate_function_overrides(data_arrow: pa.Table) -> None:
     _assert_aggr(aggrs[spec.all_cols], data_arrow, spec)
 
 
-def test_sql_query_sqlite_uses_fallback() -> None:
-    conn = sqlite3.connect(":memory:")
-    conn.execute("CREATE TABLE data (x INTEGER, y INTEGER)")
-    conn.executemany("INSERT INTO data VALUES (?, ?)", [(1, 2), (2, 4), (3, 6)])
-    query = tea_tasting.backends.sql.SQLQuery("SELECT * FROM data", conn)
+def test_sql_query_sqlite_uses_fallback(sqlite_conn: sqlite3.Connection) -> None:
+    sqlite_conn.execute("CREATE TABLE data (x INTEGER, y INTEGER)")
+    sqlite_conn.executemany("INSERT INTO data VALUES (?, ?)", [(1, 2), (2, 4), (3, 6)])
+    query = tea_tasting.backends.sql.SQLQuery("SELECT * FROM data", sqlite_conn)
 
     assert query.dialect == "sqlite"
     assert query.var is False
@@ -149,6 +159,60 @@ def test_sql_query_sqlite_uses_fallback() -> None:
     aggr = aggrs[("x", "y")]
     assert aggr.vars == pytest.approx({"x": 1.0})
     assert aggr.covs == pytest.approx({("x", "y"): 2.0})
+
+
+def test_sql_query_logs_executed_sql(
+    traced_sqlite: tuple[sqlite3.Connection, list[str]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="tea_tasting.backends.sql")
+    conn, statements = traced_sqlite
+    query = tea_tasting.backends.sql.SQLQuery(
+        "SELECT 0 AS variant, 1 AS sessions", conn, log_level=logging.INFO,
+    )
+    specs = tea_tasting.aggr.AggrSpecs(
+        tea_tasting.aggr.AggrSpec(mean_cols=("sessions",)),
+    )
+
+    query.select("sessions")
+    query.select_col_unique("variant")
+    query.aggregate(specs)
+    query.drop_nulls("sessions").group_by("variant").aggregate(specs)
+
+    assert len(statements) == 4
+    assert all("\n  " in sql for sql in statements)
+    assert caplog.record_tuples == [
+        ("tea_tasting.backends.sql", logging.INFO, f"\n{sql}") for sql in statements
+    ]
+
+
+@pytest.mark.parametrize(
+    ("log_level", "logger_level"),
+    [(None, logging.DEBUG), (logging.DEBUG, logging.INFO)],
+)
+def test_sql_query_skips_logging(
+    traced_sqlite: tuple[sqlite3.Connection, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    log_level: int | None,
+    logger_level: int,
+) -> None:
+    caplog.set_level(logger_level, logger="tea_tasting.backends.sql")
+    conn, statements = traced_sqlite
+    query = tea_tasting.backends.sql.SQLQuery("SELECT 1", conn, log_level=log_level)
+    query.select()
+    assert statements == ["SELECT 1"]
+    assert not caplog.records
+
+def test_sql_query_logs_failed_statement(
+    sqlite_conn: sqlite3.Connection,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    query = tea_tasting.backends.sql.SQLQuery(
+        "SELECT * FROM missing", sqlite_conn, log_level=logging.WARNING,
+    )
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        query.select()
+    assert "FROM missing" in caplog.text
 
 
 def _duckdb_query(
